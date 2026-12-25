@@ -33,44 +33,48 @@ UKEY2 / CryptAuth / device-to-device code — that all lives in GMS.
 phone-internal (app↔GMS), so it does not constrain our receiver — but it confirms GMS is
 the only thing the app will talk to for signalling transport.
 
-## The unknown (must come from `com.google.android.gms`)
+## RESOLVED (static GMS teardown, base.apk 203 MB, v26.50.32)
 
-When GMS opens the Nearby secure channel to the receiver, does it require the peer to be:
+GMS is obfuscated, so classes located by string constants, then classes5.dex (Exo) and
+classes6.dex (Cast mirroring) decompiled. **Both paths are gated by Google-issued device
+credentials. Neither is a self-satisfiable UKEY2/CDM pairing.**
 
-- **(a) a CryptAuth-enrolled "Better Together" device** in the *same Google account*
-  (the Eche/Phone Hub model — `refs/device_to_device_authenticator.h`, the 5-step
-  device-to-device handshake over long-term enrolled keys), **or**
-- **(b) just any peer that completes CDM association + Nearby UKEY2** (a per-session
-  pairing, no account enrolment)?
+**Exo / WebRTC path → Better Together / CryptAuth enrolment** (classes5.dex). Strings:
+`IS_ENROLLED_AS_ASSOCIATED_DEVICE`, `Exo__immediately_enroll_exo_support`,
+`GetDeviceAuthorizationKeysOperation`, `No authorized devices were found.`,
+`SignalingMessage{remoteDeviceId=…}`, `getAppStreamingPolicy`, all under Better Together
+setup. The receiver must be an **enrolled associated device** in the Google account, with
+device-authorization keys the account backend issues — the Eche model
+(`refs/device_to_device_authenticator.h`). CDM + UKEY2 is the transport, but acceptance is
+keyed on an enrolled `remoteDeviceId`.
 
-- **(a) is a wall.** Emulating CryptAuth enrolment means minting device keys the Google
-  account backend will vouch for — fragile and server-breakable.
-- **(b) is a weekend.** UKEY2 has open implementations; we'd pair like any companion.
+**Cast mirroring path → Cast device certificate chain** (classes6.dex). The mirroring
+session does a TLS handshake with device authentication:
+- `bjqm.java`: throws `"The device certificate chain is null or empty"`.
+- `bmpt.java`: `"Server certificate chain invalid"` (expiry / not-yet-valid checks).
+- `bjvu.java`: `"Device authentication succeeded."`
+Plus a per-device consent dialog (`SecurePairingSessionState`, `Requesting consent for
+device`). The receiver must present a **Cast device certificate chain** rooted in a
+Google/Cast CA — the same wall `node-castv2` hit ("device authentication gets in the way").
 
-The classic Phone Hub / Eche path is firmly (a). The **open question is whether the newer
-`ambient.streaming` + CDM-self-managed flow relaxes to (b)** for non-ChromeOS receivers —
-the Googlebook "connects automatically when you sign in" behaviour hints the trust may
-still be account-bound, but the CDM self-managed path is a new ingredient.
+### Verdict
 
-## How to answer it (next step)
+A faithful clean-room Linux receiver is **blocked at the device-identity layer on both
+paths**. You cannot mint either credential yourself:
 
-1. **Static, targeted GMS teardown** — don't decompile all 121 MB. Pull just the Nearby +
-   auth modules and grep for the app-streaming service id and the handshake:
-   ```bash
-   # from the extracted GMS base.apk + feature splits:
-   tools/teardown.sh /path/to/gms_base.apk out_gms
-   rg -i 'appstream|exo|mirroring|COMPANION_DEVICE_APP_STREAMING' out_gms/sources
-   rg -i 'ukey2|Ukey2|D2DConnection|cryptauth|DeviceToDevice|BetterTogether' out_gms/sources
-   ```
-   Find the service id string Nearby advertises/accepts for app streaming, and whether the
-   accept path checks account enrolment or only the UKEY2 result.
+- CryptAuth associated-device enrolment → needs the account backend to vouch for keys.
+- Cast device cert chain → needs a cert signed up to Google's Cast root.
 
-2. **Runtime capture on a rooted Pixel** (ground truth):
-   ```bash
-   adb logcat | rg -i 'nearby|ukey2|securechannel|cryptauth|exo|appstream|mirroring'
-   # Frida: hook the UKEY2 finish + the Nearby accept callback; dump whether an
-   # account/enrollment check gates the accept, and the service id + endpoint info.
-   ```
+The media (WebRTC / Open Screen) and the signalling (`ExoMessage`) remain fully open and
+reimplementable — the lock is purely the handshake identity.
 
-Resolve (a) vs (b) before writing a line of receiver code — it's the decision the whole
-plan pivots on (`docs/03-linux-client-plan.md`).
+### What's left that could actually work
+
+1. **Borrow a real credential instead of minting one.** Run genuine GMS inside
+   **Waydroid**/an Android container on the Linux box, enrol it in the account as an
+   associated device, and let *it* terminate the secure channel; bridge the decrypted
+   WebRTC/Cast stream out to a native window. Heavy, but uses real credentials, so it
+   doesn't fight the auth. This is the only path that keeps Google's protocol end to end.
+2. **Runtime confirmation** (if an older/rootable device turns up): hook the accept path to
+   double-check there's no dev/test flag that relaxes either gate. Low odds, but cheap.
+3. **Abandon the protocol, keep the outcome:** `scrcpy 3.x --new-display` (below).

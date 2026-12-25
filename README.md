@@ -29,10 +29,11 @@ tunnelled by **GMS over Nearby Connections**; media is plain WebRTC (`libjingle`
 pair via Android's **CompanionDeviceManager** self-managed association
 (`android.app.role.COMPANION_DEVICE_APP_STREAMING`) and host the app on a
 **VirtualDisplay**. Every receiver layer has an open reference — so the media and
-signalling are tractable. **The gate is GMS device trust**: whether the phone's GMS will
-open a Nearby secure channel to a box that isn't an account-enrolled Google device. That
-single question, answered in `com.google.android.gms` (not in this app), decides whether
-the project is a weekend or a wall.
+signalling are tractable. **The gate is GMS device trust**, and the GMS teardown resolved
+it: both paths require a Google-issued device credential — Exo/WebRTC a CryptAuth
+associated-device enrolment, Cast mirroring a Cast device certificate chain. A clean-room
+Linux box can speak every layer except that handshake identity, which it can't mint. See
+`docs/02-pairing-and-auth.md` for the verdict and the routes that remain.
 
 ## Layout
 
@@ -48,6 +49,11 @@ the project is a weekend or a wall.
 
 ## Status
 
-Static teardown done; architecture mapped. **Next:** resolve the GMS-trust question
-(targeted `com.google.android.gms` teardown + a runtime Nearby/UKEY2 capture from a
-rooted Pixel). Not started: the receiver itself.
+Static teardown done; architecture mapped; **GMS trust question resolved**. Both pairing
+paths are gated by Google-issued device credentials — Exo/WebRTC needs CryptAuth
+associated-device enrolment, Cast mirroring needs a Cast device certificate chain
+(`docs/02-pairing-and-auth.md`). A clean-room Linux receiver can reimplement the media and
+signalling but **cannot mint either credential**. Viable routes left: (1) terminate the
+real handshake inside GMS-in-Waydroid and bridge the stream out; (2) `scrcpy --new-display`
+for the same outcome via a different mechanism. Runtime confirmation pending an
+older/rootable device.
