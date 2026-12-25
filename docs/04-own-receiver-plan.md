@@ -36,6 +36,34 @@ turn "a Linux VM's framebuffer" into "an installed Android app."
 Pure-app is the only one that meets "works as a plain app." Its cost is the detached-screen
 property; everything else is achievable.
 
+### Why the privileged path can't be unlocked by adb (checked)
+
+Natural question: can `CREATE_VIRTUAL_DEVICE` be `adb pm grant`-ed, the way AVF's VM
+permission can (as in vm-droid)? **No — and the reason is one protection-level flag:**
+
+- vm-droid's `MANAGE_VIRTUAL_MACHINE` is `signature|privileged|**development**`. The
+  `development` flag is exactly what lets `adb shell pm grant` give it to a normal app.
+- `CREATE_VIRTUAL_DEVICE` is `**internal|role**` (AOSP `frameworks/base` manifest). No
+  `development` flag, not a runtime permission → `pm grant` refuses it. It's granted only
+  to the holder of the `COMPANION_DEVICE_APP_STREAMING` / `COMPANION_DEVICE_COMPUTER` role,
+  or by internal platform logic.
+
+So the only ways to hold it:
+1. **Be the role holder** — but that role is OEM-allowlisted/certified (Google gatekeeps
+   it; AOSP docs say "contact your Google point of contact"). A stock third-party app can't
+   obtain it.
+2. **Privileged system app** in `/system/priv-app` + a privapp-permissions allowlist XML —
+   needs `adb root && remount` to write the system partition, i.e. a rooted / userdebug /
+   custom-ROM device. The official VDM demo requires exactly this and lists "a rooted device
+   running Android 14+" as a prerequisite.
+
+One low-odds thing worth a single test, since adb is already set up:
+`adb shell cmd role add-role-holder android.app.role.COMPANION_DEVICE_APP_STREAMING <pkg>`.
+On a production/user build the role manager will almost certainly reject a non-qualifying
+package (if shell-adding worked on stock, the demo wouldn't need /system/priv-app). Treat a
+failure here as confirmation, not a bug. **Conclusion: on a stock, non-rooted phone,
+MediaProjection is the ceiling — this plan's path.**
+
 ## Architecture
 
 ```

@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>AppStream spike</title>
+<style>
+  html,body{margin:0;background:#111;color:#ddd;font:14px system-ui}
+  #bar{padding:8px 12px;background:#1b1b1b;display:flex;gap:16px;align-items:center}
+  canvas{display:block;max-width:100vw;height:auto;background:#000;margin:0 auto}
+  b{color:#6cf}
+</style>
+</head>
+<body>
+<div id="bar">
+  <span>AppStream spike</span>
+  <span>latency: <b id="lat">–</b> ms</span>
+  <span>fps: <b id="fps">–</b></span>
+  <span id="state">connecting…</span>
+</div>
+<canvas id="c"></canvas>
+<script>
+// Low-latency path: raw H.264 Annex-B access units over WebSocket, decoded with WebCodecs
+// (no MSE buffering). Requires a WebCodecs-capable browser (Chrome/Edge; recent Safari).
+const cv = document.getElementById('c');
+const ctx = cv.getContext('2d');
+const elLat = document.getElementById('lat'), elFps = document.getElementById('fps'), elState = document.getElementById('state');
+
+let decoder = null, configured = false;
+let frames = 0, lastFpsT = performance.now();
+const recvT = []; // FIFO of receive timestamps; decode output is in order for these settings
+
+function hex2(n){ return n.toString(16).padStart(2,'0'); }
+
+// Derive the WebCodecs codec string ("avc1.PPCCLL") from the SPS so we don't care which
+// profile/level the device encoder chose. Scans Annex-B start codes for a NAL of type 7.
+function codecFromAnnexB(u8){
+  for (let i=0;i+4<u8.length;i++){
+    if (u8[i]===0 && u8[i+1]===0 && u8[i+2]===1){
+      const nalType = u8[i+3] & 0x1f;
+      if (nalType===7){ // SPS: next 3 bytes are profile_idc, constraint_flags, level_idc
+        return 'avc1.'+hex2(u8[i+4])+hex2(u8[i+5])+hex2(u8[i+6]);
+      }
+    }
+  }
+  return 'avc1.42e01e'; // baseline 3.0 fallback
+}
+
+function draw(frame){
+  if (cv.width!==frame.displayWidth || cv.height!==frame.displayHeight){
+    cv.width=frame.displayWidth; cv.height=frame.displayHeight;
+  }
+  ctx.drawImage(frame,0,0);
+  frame.close();
+  frames++;
+  const now=performance.now();
+  const t0 = recvT.shift();           // decode+render latency for this frame
+  if (t0!=null) elLat.textContent = Math.round(now - t0);
+  if (now-lastFpsT>=1000){ elFps.textContent=frames; frames=0; lastFpsT=now; }
+}
+
+function ensureDecoder(firstKeyBytes){
+  if (configured) return;
+  decoder = new VideoDecoder({ output: draw, error: e=>{ elState.textContent='decoder error: '+e.message; } });
+  decoder.configure({
+    codec: codecFromAnnexB(firstKeyBytes),
+    optimizeForLatency: true,
+    hardwareAcceleration: 'prefer-hardware'
+    // no `description` => WebCodecs treats input as Annex-B with in-band SPS/PPS
+  });
+  configured = true;
+}
+
+function connect(){
+  const ws = new WebSocket('ws://'+location.host+'/stream');
+  ws.binaryType='arraybuffer';
+  ws.onopen = ()=> elState.textContent='connected';
+  ws.onclose = ()=>{ elState.textContent='disconnected, retrying…'; configured=false; decoder=null; setTimeout(connect,1000); };
+  ws.onmessage = (ev)=>{
+    const dv = new DataView(ev.data);
+    const type = dv.getUint8(0);                 // 1=key, 2=delta
+    const ptsUs = Number(dv.getBigInt64(1));     // encoder PTS (µs)
+    const payload = new Uint8Array(ev.data, 9);
+    const isKey = type===1;
+    if (isKey) ensureDecoder(payload);
+    if (!configured) return;                     // wait for first keyframe
+    try {
+      recvT.push(performance.now());
+      decoder.decode(new EncodedVideoChunk({
+        type: isKey ? 'key':'delta',
+        timestamp: ptsUs,
+        data: payload
+      }));
+    } catch(e){ recvT.pop(); elState.textContent='decode throw: '+e.message; return; }
+    // #lat shows decode+render latency (WS-receive -> canvas-draw). True glass-to-glass
+    // latency needs the camera-and-timer method described in spike/README.md.
+  };
+}
+connect();
+</script>
+</body>
+</html>
