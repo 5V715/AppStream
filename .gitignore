@@ -1,0 +1,8 @@
+# Google's proprietary APKs are not redistributable — keep them local only.
+*.apk
+*.apkm
+*.apks
+# Decompiler output (regenerate with tools/teardown.sh)
+jadx-out/
+/analysis/raw/
+*.so
