@@ -30,8 +30,9 @@ object BrowserPage {
   <span>AppStream</span>
   <span>fed: <b id="fed">0</b></span>
   <span id="state">connecting...</span>
+  <span id="kb" style="color:#888">keyboard: click the video, then type</span>
 </div>
-<video id="v" autoplay muted playsinline></video>
+<video id="v" autoplay muted playsinline tabindex="0"></video>
 <script>
 var v = document.getElementById('v');
 var elFed = document.getElementById('fed'), elState = document.getElementById('state');
@@ -59,10 +60,24 @@ function send(action, ev){
   ws.send(action + ',' + xn.toFixed(4) + ',' + yn.toFixed(4));
 }
 var down = false;
-v.addEventListener('pointerdown', function(e){ down = true; try{ v.setPointerCapture(e.pointerId); }catch(x){} send(0, e); e.preventDefault(); });
+v.addEventListener('pointerdown', function(e){ down = true; try{ v.setPointerCapture(e.pointerId); }catch(x){} try{ v.focus(); }catch(x){} send(0, e); e.preventDefault(); });
 v.addEventListener('pointermove', function(e){ if (down) send(2, e); e.preventDefault(); });
 v.addEventListener('pointerup', function(e){ down = false; send(1, e); e.preventDefault(); });
 v.addEventListener('pointercancel', function(e){ down = false; send(1, e); });
+
+// Keyboard: printable chars go as text; named keys map to Android keycodes.
+var elKb = document.getElementById('kb');
+v.addEventListener('focus', function(){ elKb.textContent = 'keyboard: ON'; elKb.style.color = '#6cf'; });
+v.addEventListener('blur',  function(){ elKb.textContent = 'keyboard: click the video, then type'; elKb.style.color = '#888'; });
+var KEYMAP = {Backspace:67, Enter:66, Tab:61, Escape:111, Delete:112,
+  ArrowUp:19, ArrowDown:20, ArrowLeft:21, ArrowRight:22, Home:3, End:123, PageUp:92, PageDown:93};
+v.addEventListener('keydown', function(e){
+  if (!ws || ws.readyState !== 1) return;
+  var k = e.key;
+  if (k === ' ') { ws.send('k,62'); e.preventDefault(); return; }        // SPACE
+  if (k.length === 1) { ws.send('t,' + k); e.preventDefault(); return; } // printable
+  if (KEYMAP[k] !== undefined) { ws.send('k,' + KEYMAP[k]); e.preventDefault(); }
+});
 
 function connect(){
   ws = new WebSocket('ws://' + location.host + '/stream');

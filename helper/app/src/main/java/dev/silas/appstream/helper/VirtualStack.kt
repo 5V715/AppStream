@@ -233,6 +233,36 @@ class VirtualStack(private val ctx: Context) {
         }
     }
 
+    fun typeText(s: String) {
+        if (s.isEmpty()) return
+        // `input text` reads a space as the arg separator; %s is its literal-space escape.
+        exec("input", "-d", displayId.toString(), "text", s.replace(" ", "%s"))
+    }
+
+    fun sendKey(code: String) {
+        val c = code.toIntOrNull() ?: return
+        exec("input", "-d", displayId.toString(), "keyevent", c.toString())
+    }
+
+    /** Sleep the phone's own screen (SurfaceControl, else a SLEEP keyevent). The display-bound
+     *  wake lock keeps the virtual display's group rendering regardless. */
+    fun sleepPhoneScreen() {
+        try {
+            PowerControl.turnMainDisplayOff(); Log.i("  phone screen OFF (SurfaceControl)")
+        } catch (t: Throwable) {
+            try {
+                exec("input", "keyevent", "223"); Log.i("  phone screen OFF (SLEEP keyevent)")
+            } catch (e: Throwable) {
+                Log.e("  could not turn phone screen off: ${e.message} (pass --screenoff=0 to skip)")
+            }
+        }
+    }
+
+    fun wakePhoneScreen() {
+        try { PowerControl.turnMainDisplayOn() }
+        catch (_: Throwable) { try { exec("input", "keyevent", "224") } catch (_: Throwable) {} }
+    }
+
     fun topActivityOnDisplay(): String? {
         val out = exec("dumpsys", "activity", "activities")
         val idx = out.indexOf("Display #$displayId")

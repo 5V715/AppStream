@@ -40,6 +40,7 @@ object Main {
         val ws = WsServer(
             port = port,
             onInput = { action, xn, yn -> stack.onPointer(action, xn * w, yn * h) },
+            onKey = { isText, value -> if (isText) stack.typeText(value) else stack.sendKey(value) },
             onClientConnect = { Log.i("  browser connected, forcing keyframe"); encoder.requestKeyFrame() },
         )
         step("4 start encoder") { encoder.start { key, pts, bytes -> ws.broadcastFrame(key, pts, bytes) } } ?: return
@@ -58,15 +59,8 @@ object Main {
         // display powered off rather than left to doze/lock, the own-group virtual display keeps
         // rendering and the app stays resumed — so the stream survives with the phone unattended.
         if (screenOff) {
-            try {
-                PowerControl.turnMainDisplayOff()
-                Log.i("  phone screen turned OFF (stream keeps running; restored on exit)")
-                Runtime.getRuntime().addShutdownHook(Thread {
-                    try { PowerControl.turnMainDisplayOn() } catch (_: Throwable) {}
-                })
-            } catch (t: Throwable) {
-                Log.e("  could not turn phone screen off: ${t.message} (pass --screenoff=0 to skip)")
-            }
+            stack.sleepPhoneScreen()
+            Runtime.getRuntime().addShutdownHook(Thread { stack.wakePhoneScreen() })
         }
 
         Log.i("ALL STEPS PASSED. Open one of these in a browser on the same network:")
