@@ -52,7 +52,7 @@ class Encoder(
                     val key = info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0
                     val payload = if (key) csd + bytes else bytes
                     frameCount++
-                    if (frameCount <= 3 || frameCount % 60 == 0)
+                    if (key || frameCount <= 3 || frameCount % 120 == 0)
                         Log.i("  encoder frame #$frameCount key=$key bytes=${payload.size}")
                     onFrame?.invoke(key, info.presentationTimeUs, payload)
                 }
@@ -78,7 +78,8 @@ class Encoder(
             val p = android.os.Bundle()
             p.putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0)
             codec.setParameters(p)
-        } catch (_: Throwable) {}
+            Log.i("  requested sync frame")
+        } catch (t: Throwable) { Log.e("  requestKeyFrame failed: ${t.message}") }
     }
 
     fun stop() {

@@ -15,7 +15,7 @@ import java.util.Collections
 class WsServer(
     port: Int,
     private val onInput: (action: Int, xNorm: Float, yNorm: Float) -> Unit,
-    private val onFirstClient: () -> Unit,
+    private val onClientConnect: () -> Unit,
 ) : NanoWSD(port) {
 
     private val clients: MutableSet<FrameSocket> = Collections.synchronizedSet(mutableSetOf())
@@ -36,15 +36,21 @@ class WsServer(
         msg.put(payload)
         val bytes = msg.array()
         synchronized(clients) {
-            for (c in clients) try { c.send(bytes) } catch (_: IOException) {}
+            for (c in clients) {
+                // A browser must start decoding at a keyframe. Until this client has seen one,
+                // drop deltas; on the next keyframe mark it ready and start streaming.
+                if (!c.ready) { if (key) c.ready = true else continue }
+                try { c.send(bytes) } catch (_: IOException) {}
+            }
         }
     }
 
     inner class FrameSocket(h: IHTTPSession) : WebSocket(h) {
+        @Volatile var ready = false
         override fun onOpen() {
-            val first = clients.isEmpty()
             clients.add(this)
-            if (first) onFirstClient()
+            ready = false
+            onClientConnect()   // force a fresh keyframe so this client can sync
         }
         override fun onClose(code: WebSocketFrame.CloseCode?, reason: String?, remote: Boolean) { clients.remove(this) }
         override fun onMessage(message: WebSocketFrame?) {

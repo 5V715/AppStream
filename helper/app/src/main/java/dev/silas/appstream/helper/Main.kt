@@ -37,7 +37,7 @@ object Main {
         val ws = WsServer(
             port = port,
             onInput = { action, xn, yn -> stack.onPointer(action, xn * w, yn * h) },
-            onFirstClient = { Log.i("  browser connected, forcing keyframe"); encoder.requestKeyFrame() },
+            onClientConnect = { Log.i("  browser connected, forcing keyframe"); encoder.requestKeyFrame() },
         )
         step("4 start encoder") { encoder.start { key, pts, bytes -> ws.broadcastFrame(key, pts, bytes) } } ?: return
         step("5 start web server") { ws.startSafely() } ?: return
