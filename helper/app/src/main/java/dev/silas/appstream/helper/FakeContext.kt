@@ -16,6 +16,10 @@ class FakeContext(base: Context) : ContextWrapper(base) {
     override fun getPackageName(): String = SHELL_PACKAGE
     override fun getOpPackageName(): String = SHELL_PACKAGE
 
+    // VirtualDeviceInternal does `context.getApplicationContext().getAttributionSource()`.
+    // Return ourselves so that resolves to the shell package, not the base "android" context.
+    override fun getApplicationContext(): Context = this
+
     override fun getAttributionSource(): AttributionSource {
         // API 31+: some framework calls read the package from here instead of getOpPackageName.
         return AttributionSource.Builder(Process.myUid())
