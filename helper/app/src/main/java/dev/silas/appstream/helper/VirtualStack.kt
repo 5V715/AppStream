@@ -3,110 +3,161 @@ package dev.silas.appstream.helper
 import android.content.Context
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
+import android.hardware.display.VirtualDisplayConfig
 import android.view.Surface
 import kotlin.math.hypot
 
 /**
- * The phone-side chain, done the way scrcpy's `--new-display` does it (proven working on
- * this phone): a **trusted** virtual display via the public DisplayManager, then the shell's
- * own `am start --display` and `input -d` commands to launch and drive the target app. We
- * run as the shell user, so those commands and the ADD_TRUSTED_DISPLAY the trusted-display
- * flag needs are available.
+ * Creates the display the target app runs on, then uses the shell's own `am start --display`
+ * and `input -d` to launch and drive it.
  *
- * This avoids the VirtualDeviceManager @SystemApi classes (not in the public SDK) entirely.
- * The nicer VirtualDevice path (virtual touchscreen, lock handling, secure-window signals)
- * is a later upgrade once the chain is proven.
+ * Two creation paths:
+ *  - VirtualDevice (preferred): via VirtualDeviceManager (@SystemApi, reflected). The device
+ *    gives its display an INDEPENDENT display group, which keeps rendering while the phone's
+ *    own screen is off — the bare DisplayManager path leaves the display in group 0, which
+ *    sleeps with the main screen (the cause of the stream going dark). Needs a companion
+ *    association for the app-streaming role, created as shell via `cmd companiondevice`.
+ *  - Legacy trusted display (fallback): public DisplayManager with trusted flags. Hosts apps
+ *    but goes dark when the phone sleeps. Used only if the VirtualDevice path fails.
  */
-class VirtualStack(ctx: Context) {
+const val APP_STREAMING_PROFILE = "android.app.role.COMPANION_DEVICE_APP_STREAMING"
+private const val LOCK_STATE_ALWAYS_UNLOCKED = 1
+
+class VirtualStack(private val ctx: Context) {
 
     private val pm = ctx.packageManager
-
-    // The DisplayManager must report the shell package (see FakeContext), or the service
-    // rejects createVirtualDisplay with "packageName must match the owner uid". Its
-    // (Context) constructor is @hide, so build it reflectively on a FakeContext.
-    private val dm: DisplayManager = run {
-        val fake = FakeContext(ctx)
-        val ctor = DisplayManager::class.java.getDeclaredConstructor(Context::class.java)
-        ctor.isAccessible = true
-        ctor.newInstance(fake) as DisplayManager
-    }
-    private var vd: VirtualDisplay? = null
     var displayId: Int = -1; private set
+    var usingVirtualDevice = false; private set
     private var w = 0
     private var h = 0
+    private var device: Any? = null           // VirtualDeviceManager.VirtualDevice (reflected)
+    private var legacyDisplay: VirtualDisplay? = null
 
-    // Virtual display flags. The public ints are documented; the rest are passed as raw bit
-    // values because the constants are @hide — the system enforces the permission (shell has
-    // ADD_TRUSTED_DISPLAY), it does not reject the bits. Values from AOSP DisplayManager.
-    private val FLAG_PUBLIC = 1 shl 0              // 1
-    private val FLAG_OWN_CONTENT_ONLY = 1 shl 3    // 8     (show only the app we place here)
-    private val FLAG_TRUSTED = 1 shl 10            // 1024  (host arbitrary apps, accept input)
-    private val FLAG_OWN_DISPLAY_GROUP = 1 shl 11  // 2048  (own group: doesn't sleep with the main screen)
-    private val FLAG_ALWAYS_UNLOCKED = 1 shl 12    // 4096  (usable while the phone is locked)
-    private val FLAG_OWN_FOCUS = 1 shl 14          // 16384 (API 35: keep focus here so the app isn't yanked to display 0)
+    // ---- display creation ----
 
     fun createDisplay(surface: Surface, width: Int, height: Int, dpi: Int) {
         w = width; h = height
-        // Flag set mirrors scrcpy's for a hosting display; OWN_FOCUS is what stops the task
-        // being reparented to display 0 when the main screen takes focus.
-        val flags = FLAG_PUBLIC or FLAG_OWN_CONTENT_ONLY or FLAG_TRUSTED or
-            FLAG_OWN_DISPLAY_GROUP or FLAG_ALWAYS_UNLOCKED or FLAG_OWN_FOCUS
-        vd = dm.createVirtualDisplay("AppStream", width, height, dpi, surface, flags)
-            ?: error("createVirtualDisplay returned null (flags/permission?)")
-        displayId = vd!!.display.displayId
+        try {
+            createViaVirtualDevice(surface, width, height, dpi)
+            usingVirtualDevice = true
+            Log.i("  display via VirtualDevice (independent group — survives screen-off)")
+        } catch (t: Throwable) {
+            Log.e("  VirtualDevice path failed (${t.message}); falling back to legacy trusted display")
+            t.stackTrace.take(4).forEach { Log.e("    at $it") }
+            createViaLegacy(surface, width, height, dpi)
+            usingVirtualDevice = false
+            Log.i("  display via legacy trusted display (may sleep with the phone screen)")
+        }
     }
 
+    private fun createViaVirtualDevice(surface: Surface, width: Int, height: Int, dpi: Int) {
+        val assoc = ensureAssociation()
+        if (assoc < 0) error("no app-streaming association and couldn't create one")
+        Log.i("  using association id $assoc")
+
+        val vdm = ctx.getSystemService("virtualdevice")
+            ?: error("no virtualdevice service")
+        val paramsCls = Class.forName("android.companion.virtual.VirtualDeviceParams")
+        val builderCls = Class.forName("android.companion.virtual.VirtualDeviceParams\$Builder")
+        val builder = builderCls.getConstructor().newInstance()
+        builderCls.getMethod("setName", String::class.java).invoke(builder, "AppStream")
+        builderCls.getMethod("setLockState", Int::class.javaPrimitiveType)
+            .invoke(builder, LOCK_STATE_ALWAYS_UNLOCKED)
+        val params = builderCls.getMethod("build").invoke(builder)
+
+        val createVd = Class.forName("android.companion.virtual.VirtualDeviceManager")
+            .getMethod("createVirtualDevice", Int::class.javaPrimitiveType, paramsCls)
+        device = createVd.invoke(vdm, assoc, params) ?: error("createVirtualDevice returned null")
+
+        val config = VirtualDisplayConfig.Builder("AppStream", width, height, dpi)
+            .setSurface(surface)
+            .setFlags(DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC)
+            .build()
+        // VirtualDevice.createVirtualDisplay(VirtualDisplayConfig, Executor, VirtualDisplay.Callback)
+        val m = device!!.javaClass.methods.firstOrNull {
+            it.name == "createVirtualDisplay" && it.parameterTypes.size == 3
+        } ?: error("no createVirtualDisplay(3) on VirtualDevice")
+        val vd = m.invoke(device, config, null, null) as VirtualDisplay
+        displayId = vd.display.displayId
+    }
+
+    // hidden DisplayManager flag bits (system enforces the permission, not the bits)
+    private val FLAG_PUBLIC = 1 shl 0
+    private val FLAG_OWN_CONTENT_ONLY = 1 shl 3
+    private val FLAG_TRUSTED = 1 shl 10
+    private val FLAG_OWN_DISPLAY_GROUP = 1 shl 11
+    private val FLAG_ALWAYS_UNLOCKED = 1 shl 12
+    private val FLAG_OWN_FOCUS = 1 shl 14
+
+    private fun createViaLegacy(surface: Surface, width: Int, height: Int, dpi: Int) {
+        // DisplayManager built on a shell-package FakeContext (or the owner-uid check fails).
+        val fake = FakeContext(ctx)
+        val ctor = DisplayManager::class.java.getDeclaredConstructor(Context::class.java)
+        ctor.isAccessible = true
+        val dm = ctor.newInstance(fake) as DisplayManager
+        val flags = FLAG_PUBLIC or FLAG_OWN_CONTENT_ONLY or FLAG_TRUSTED or
+            FLAG_OWN_DISPLAY_GROUP or FLAG_ALWAYS_UNLOCKED or FLAG_OWN_FOCUS
+        legacyDisplay = dm.createVirtualDisplay("AppStream", width, height, dpi, surface, flags)
+            ?: error("createVirtualDisplay returned null")
+        displayId = legacyDisplay!!.display.displayId
+    }
+
+    /** Find an app-streaming association owned by shell, or create one. Returns id or -1. */
+    private fun ensureAssociation(): Int {
+        parseAssoc(exec("cmd", "companiondevice", "list", "0")).let { if (it >= 0) return it }
+        exec("cmd", "companiondevice", "associate", "0", "com.android.shell",
+            "02:00:00:00:00:01", APP_STREAMING_PROFILE)
+        return parseAssoc(exec("cmd", "companiondevice", "list", "0"))
+    }
+
+    private fun parseAssoc(listOutput: String): Int {
+        for (block in listOutput.split("Association{").drop(1)) {
+            if (block.contains("com.android.shell") && block.contains(APP_STREAMING_PROFILE)) {
+                Regex("mId=(\\d+)").find(block)?.let { return it.groupValues[1].toInt() }
+            }
+        }
+        return -1
+    }
+
+    // ---- launch & input (shell commands, target the display by id) ----
+
     fun launch(pkg: String) {
-        val intent = pm.getLaunchIntentForPackage(pkg)
-            ?: error("no launch intent for $pkg (installed?)")
+        val intent = pm.getLaunchIntentForPackage(pkg) ?: error("no launch intent for $pkg (installed?)")
         val comp = intent.component ?: error("no launch component for $pkg")
-        val out = exec(
-            "am", "start", "--display", displayId.toString(),
-            "-n", comp.flattenToShortString(),
-            "--activity-single-top"
-        )
+        val out = exec("am", "start", "--display", displayId.toString(),
+            "-n", comp.flattenToShortString(), "--activity-single-top")
         if (out.contains("Error", ignoreCase = true)) error("am start failed: $out")
     }
 
-    // --- input: buffer a pointer gesture and replay it with `input -d <id>` ---
     private var downX = 0f; private var downY = 0f; private var moved = false
-
-    /** x/y are display pixels. action 0=down 1=up 2=move. */
     fun onPointer(action: Int, x: Float, y: Float) {
         when (action) {
             0 -> { downX = x; downY = y; moved = false }
             2 -> if (hypot((x - downX).toDouble(), (y - downY).toDouble()) > 20) moved = true
-            1 -> {
-                if (moved) exec("input", "-d", displayId.toString(), "swipe",
-                    downX.toInt().toString(), downY.toInt().toString(),
-                    x.toInt().toString(), y.toInt().toString(), "120")
-                else exec("input", "-d", displayId.toString(), "tap",
-                    x.toInt().toString(), y.toInt().toString())
-            }
+            1 -> if (moved) exec("input", "-d", displayId.toString(), "swipe",
+                    downX.toInt().toString(), downY.toInt().toString(), x.toInt().toString(), y.toInt().toString(), "120")
+                else exec("input", "-d", displayId.toString(), "tap", x.toInt().toString(), y.toInt().toString())
         }
     }
 
-    /** Best-effort: the package/activity on top of our display, or null if it can't be read. */
     fun topActivityOnDisplay(): String? {
         val out = exec("dumpsys", "activity", "activities")
-        val marker = "Display #$displayId"
-        val idx = out.indexOf(marker)
+        val idx = out.indexOf("Display #$displayId")
         if (idx < 0) return null
         val section = out.substring(idx, minOf(out.length, idx + 3000))
-        // Look for a resumed/top activity component (pkg/activity) in this display's section.
         val m = Regex("(?:ResumedActivity|topResumedActivity|mResumedActivity)[^\\n]*?(\\S+/\\S+)").find(section)
             ?: Regex("ActivityRecord\\{[^}]*\\s(\\S+/\\S+)").find(section)
         return m?.groupValues?.get(1)
     }
 
-    fun close() { try { vd?.release() } catch (_: Throwable) {} }
-
-    private fun exec(vararg cmd: String): String {
-        return try {
-            val p = ProcessBuilder(*cmd).redirectErrorStream(true).start()
-            val out = p.inputStream.bufferedReader().readText().trim()
-            p.waitFor()
-            out
-        } catch (t: Throwable) { "exec error: ${t.message}" }
+    fun close() {
+        try { legacyDisplay?.release() } catch (_: Throwable) {}
+        try { device?.javaClass?.getMethod("close")?.invoke(device) } catch (_: Throwable) {}
     }
+
+    private fun exec(vararg cmd: String): String = try {
+        val p = ProcessBuilder(*cmd).redirectErrorStream(true).start()
+        val out = p.inputStream.bufferedReader().readText().trim()
+        p.waitFor(); out
+    } catch (t: Throwable) { "exec error: ${t.message}" }
 }

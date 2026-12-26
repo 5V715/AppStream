@@ -32,7 +32,7 @@ object Main {
         val stack = VirtualStack(ctx)
 
         val encoder = step("2 create H.264 encoder") { Encoder(w, h, bitRate, fps) } ?: return
-        if (step("3 create trusted virtual display") { stack.createDisplay(encoder.inputSurface, w, h, dpi) } == null) return
+        if (step("3 create virtual display") { stack.createDisplay(encoder.inputSurface, w, h, dpi) } == null) return
         Log.i("  display id ${stack.displayId}")
 
         val ws = WsServer(
