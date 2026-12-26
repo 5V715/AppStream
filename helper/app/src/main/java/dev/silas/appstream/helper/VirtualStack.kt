@@ -19,8 +19,17 @@ import kotlin.math.hypot
  */
 class VirtualStack(ctx: Context) {
 
-    private val dm = ctx.getSystemService(DisplayManager::class.java) ?: error("no DisplayManager")
     private val pm = ctx.packageManager
+
+    // The DisplayManager must report the shell package (see FakeContext), or the service
+    // rejects createVirtualDisplay with "packageName must match the owner uid". Its
+    // (Context) constructor is @hide, so build it reflectively on a FakeContext.
+    private val dm: DisplayManager = run {
+        val fake = FakeContext(ctx)
+        val ctor = DisplayManager::class.java.getDeclaredConstructor(Context::class.java)
+        ctor.isAccessible = true
+        ctor.newInstance(fake) as DisplayManager
+    }
     private var vd: VirtualDisplay? = null
     var displayId: Int = -1; private set
     private var w = 0
