@@ -84,6 +84,39 @@ class VirtualStack(private val ctx: Context) {
         } ?: error("no createVirtualDisplay(3) on VirtualDevice")
         val vd = m.invoke(device, config, null, null) as VirtualDisplay
         displayId = vd.display.displayId
+        // An independent display group starts unpowered and won't render; a SCREEN_BRIGHT wake
+        // lock bound to this display id powers its group and keeps it awake with the phone off.
+        acquireDisplayWakeLock(displayId)
+    }
+
+    private var displayWakeLock: android.os.IBinder? = null
+
+    private fun acquireDisplayWakeLock(displayId: Int) {
+        try {
+            val pmBinder = Class.forName("android.os.ServiceManager")
+                .getMethod("getService", String::class.java).invoke(null, "power") as android.os.IBinder
+            val ipm = Class.forName("android.os.IPowerManager\$Stub")
+                .getMethod("asInterface", android.os.IBinder::class.java).invoke(null, pmBinder)
+            val lock = android.os.Binder()
+            val m = ipm.javaClass.methods.filter { it.name == "acquireWakeLock" }
+                .maxByOrNull { it.parameterTypes.size } ?: error("no acquireWakeLock method")
+            val strs = arrayOf<String?>("appstream:display", "com.android.shell", null) // tag, pkg, historyTag
+            var intIdx = 0; var strIdx = 0
+            val SCREEN_BRIGHT_WAKE_LOCK = 0x0000000a
+            val args = Array<Any?>(m.parameterTypes.size) { i ->
+                when (m.parameterTypes[i]) {
+                    android.os.IBinder::class.java -> lock
+                    Int::class.javaPrimitiveType -> if (intIdx++ == 0) SCREEN_BRIGHT_WAKE_LOCK else displayId
+                    String::class.java -> strs.getOrNull(strIdx++)
+                    else -> null // WorkSource, IWakeLockCallback
+                }
+            }
+            m.invoke(ipm, *args)
+            displayWakeLock = lock
+            Log.i("  acquired SCREEN_BRIGHT wake lock on display $displayId")
+        } catch (t: Throwable) {
+            Log.e("  display wake lock failed: ${t.message}")
+        }
     }
 
     /** VirtualDeviceManager bound to a com.android.shell context (so association lookup works). */
