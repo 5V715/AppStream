@@ -1,6 +1,7 @@
 package dev.silas.appstream.helper
 
 import android.os.Looper
+import android.os.PowerManager
 import java.net.Inet4Address
 import java.net.NetworkInterface
 
@@ -42,6 +43,14 @@ object Main {
         step("4 start encoder") { encoder.start { key, pts, bytes -> ws.broadcastFrame(key, pts, bytes) } } ?: return
         step("5 start web server") { ws.startSafely() } ?: return
         if (step("6 launch $pkg on display") { stack.launch(pkg) } == null) return
+
+        // Hold a wake lock so the device doesn't doze — a virtual display stops rendering
+        // while the device is dozing (Android 17 behavior), which turns the stream black.
+        val wl = try {
+            val pm = ctx.getSystemService(PowerManager::class.java)
+            pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "appstream:stream").also { it.acquire() }
+        } catch (t: Throwable) { Log.e("  wake lock failed: ${t.message}"); null }
+        Log.i(if (wl != null) "  wake lock held (prevents doze)" else "  running without wake lock")
 
         Log.i("ALL STEPS PASSED. Open one of these in a browser on the same network:")
         for (ip in lanIps()) Log.i("    http://$ip:$port/")
