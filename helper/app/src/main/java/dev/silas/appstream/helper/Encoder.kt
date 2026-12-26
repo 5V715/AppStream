@@ -26,6 +26,7 @@ class Encoder(
     private val handler = Handler(thread.looper)
     private var csd = ByteArray(0)
     private var onFrame: ((Boolean, Long, ByteArray) -> Unit)? = null
+    private var frameCount = 0
 
     init {
         val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
@@ -46,9 +47,13 @@ class Encoder(
                 val bytes = ByteArray(info.size); buf.get(bytes)
                 if (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0) {
                     csd = bytes
+                    Log.i("  encoder: got codec config (SPS/PPS, ${bytes.size}B)")
                 } else {
                     val key = info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0
                     val payload = if (key) csd + bytes else bytes
+                    frameCount++
+                    if (frameCount <= 3 || frameCount % 60 == 0)
+                        Log.i("  encoder frame #$frameCount key=$key bytes=${payload.size}")
                     onFrame?.invoke(key, info.presentationTimeUs, payload)
                 }
                 c.releaseOutputBuffer(index, false)

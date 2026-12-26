@@ -38,14 +38,19 @@ class VirtualStack(ctx: Context) {
     // Virtual display flags. The public ints are documented; the rest are passed as raw bit
     // values because the constants are @hide — the system enforces the permission (shell has
     // ADD_TRUSTED_DISPLAY), it does not reject the bits. Values from AOSP DisplayManager.
-    private val FLAG_PUBLIC = 1 shl 0          // 1
-    private val FLAG_TRUSTED = 1 shl 10        // 1024  (host arbitrary apps, accept input)
-    private val FLAG_OWN_DISPLAY_GROUP = 1 shl 11  // 2048 (own group so it doesn't sleep with the main screen)
-    private val FLAG_ALWAYS_UNLOCKED = 1 shl 12    // 4096 (usable while the phone is locked)
+    private val FLAG_PUBLIC = 1 shl 0              // 1
+    private val FLAG_OWN_CONTENT_ONLY = 1 shl 3    // 8     (show only the app we place here)
+    private val FLAG_TRUSTED = 1 shl 10            // 1024  (host arbitrary apps, accept input)
+    private val FLAG_OWN_DISPLAY_GROUP = 1 shl 11  // 2048  (own group: doesn't sleep with the main screen)
+    private val FLAG_ALWAYS_UNLOCKED = 1 shl 12    // 4096  (usable while the phone is locked)
+    private val FLAG_OWN_FOCUS = 1 shl 14          // 16384 (API 35: keep focus here so the app isn't yanked to display 0)
 
     fun createDisplay(surface: Surface, width: Int, height: Int, dpi: Int) {
         w = width; h = height
-        val flags = FLAG_PUBLIC or FLAG_TRUSTED or FLAG_OWN_DISPLAY_GROUP or FLAG_ALWAYS_UNLOCKED
+        // Flag set mirrors scrcpy's for a hosting display; OWN_FOCUS is what stops the task
+        // being reparented to display 0 when the main screen takes focus.
+        val flags = FLAG_PUBLIC or FLAG_OWN_CONTENT_ONLY or FLAG_TRUSTED or
+            FLAG_OWN_DISPLAY_GROUP or FLAG_ALWAYS_UNLOCKED or FLAG_OWN_FOCUS
         vd = dm.createVirtualDisplay("AppStream", width, height, dpi, surface, flags)
             ?: error("createVirtualDisplay returned null (flags/permission?)")
         displayId = vd!!.display.displayId
