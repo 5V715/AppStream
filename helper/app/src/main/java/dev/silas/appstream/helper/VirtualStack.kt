@@ -126,21 +126,33 @@ class VirtualStack(private val ctx: Context) {
         displayId = legacyDisplay!!.display.displayId
     }
 
-    /** Find an app-streaming association owned by shell, or create one. Returns id or -1. */
+    /**
+     * Find (or create) a SELF-MANAGED app-streaming association owned by shell.
+     * createVirtualDevice only accepts self-managed associations; `cmd companiondevice
+     * associate` takes a trailing SELF_MANAGED arg, and the association isn't in the store the
+     * instant the command returns, so we poll.
+     */
     private fun ensureAssociation(): Int {
-        parseAssoc(exec("cmd", "companiondevice", "list", "0")).let { if (it >= 0) return it }
+        findSelfManagedAssoc()?.let { Log.i("  reusing self-managed association $it"); return it }
         exec("cmd", "companiondevice", "associate", "0", "com.android.shell",
-            "02:00:00:00:00:01", APP_STREAMING_PROFILE)
-        return parseAssoc(exec("cmd", "companiondevice", "list", "0"))
+            "02:00:00:00:00:01", APP_STREAMING_PROFILE, "true")
+        repeat(15) {
+            findSelfManagedAssoc()?.let { Log.i("  created self-managed association $it"); return it }
+            Thread.sleep(200)
+        }
+        // last-resort diagnostic so we can see what the store actually holds
+        Log.e("  association not found after associate. list:\n" + exec("cmd", "companiondevice", "list", "0"))
+        return -1
     }
 
-    private fun parseAssoc(listOutput: String): Int {
-        for (block in listOutput.split("Association{").drop(1)) {
-            if (block.contains("com.android.shell") && block.contains(APP_STREAMING_PROFILE)) {
+    private fun findSelfManagedAssoc(): Int? {
+        for (block in exec("cmd", "companiondevice", "list", "0").split("Association{").drop(1)) {
+            if (block.contains("com.android.shell") && block.contains(APP_STREAMING_PROFILE) &&
+                block.contains("mSelfManaged=true")) {
                 Regex("mId=(\\d+)").find(block)?.let { return it.groupValues[1].toInt() }
             }
         }
-        return -1
+        return null
     }
 
     // ---- launch & input (shell commands, target the display by id) ----
