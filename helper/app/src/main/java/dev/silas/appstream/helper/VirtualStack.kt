@@ -35,8 +35,17 @@ class VirtualStack(private val ctx: Context) {
 
     // ---- display creation ----
 
-    fun createDisplay(surface: Surface, width: Int, height: Int, dpi: Int) {
+    fun createDisplay(surface: Surface, width: Int, height: Int, dpi: Int, prefer: String = "legacy") {
         w = width; h = height
+        if (prefer == "legacy") {
+            // scrcpy's proven path: an own-group trusted display + turning the phone screen off
+            // (PowerControl) keeps rendering with the phone unattended.
+            createViaLegacy(surface, width, height, dpi)
+            usingVirtualDevice = false
+            Log.i("  display via legacy own-group trusted display")
+            displayId.let { Log.i("  (use --path=vd to try the VirtualDevice path instead)") }
+            return
+        }
         try {
             createViaVirtualDevice(surface, width, height, dpi)
             usingVirtualDevice = true
@@ -76,7 +85,10 @@ class VirtualStack(private val ctx: Context) {
 
         val config = VirtualDisplayConfig.Builder("AppStream", width, height, dpi)
             .setSurface(surface)
-            .setFlags(DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC)
+            .setFlags(
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC or
+                    DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY
+            )
             .build()
         // VirtualDevice.createVirtualDisplay(VirtualDisplayConfig, Executor, VirtualDisplay.Callback)
         val m = device!!.javaClass.methods.firstOrNull {
@@ -84,6 +96,14 @@ class VirtualStack(private val ctx: Context) {
         } ?: error("no createVirtualDisplay(3) on VirtualDevice")
         val vd = m.invoke(device, config, null, null) as VirtualDisplay
         displayId = vd.display.displayId
+        // The surface passed in the config doesn't always get bound as the display's output on
+        // the VDM path (SurfaceFlinger pushes 0 frames). Bind it explicitly.
+        try {
+            vd.surface = surface
+            Log.i("  bound encoder surface to display $displayId explicitly")
+        } catch (t: Throwable) {
+            Log.e("  setSurface failed: ${t.message}")
+        }
         // An independent display group starts unpowered and won't render; a SCREEN_BRIGHT wake
         // lock bound to this display id powers its group and keeps it awake with the phone off.
         acquireDisplayWakeLock(displayId)

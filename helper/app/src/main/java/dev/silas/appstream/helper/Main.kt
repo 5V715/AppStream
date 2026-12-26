@@ -24,6 +24,8 @@ object Main {
         val port = (a["port"] ?: "8080").toInt()
         val bitRate = (a["bitrate"] ?: "8000000").toInt()
         val fps = (a["fps"] ?: "30").toInt()
+        val path = a["path"] ?: "legacy"            // "legacy" (scrcpy-style) or "vd"
+        val screenOff = (a["screenoff"] ?: "1") != "0"
 
         Log.i("AppStream helper build ${BuildConfig.BUILD_TAG} starting: pkg=$pkg ${w}x$h@$dpi port=$port")
 
@@ -32,7 +34,7 @@ object Main {
         val stack = VirtualStack(ctx)
 
         val encoder = step("2 create H.264 encoder") { Encoder(w, h, bitRate, fps) } ?: return
-        if (step("3 create virtual display") { stack.createDisplay(encoder.inputSurface, w, h, dpi) } == null) return
+        if (step("3 create virtual display") { stack.createDisplay(encoder.inputSurface, w, h, dpi, path) } == null) return
         Log.i("  display id ${stack.displayId}")
 
         val ws = WsServer(
@@ -51,6 +53,21 @@ object Main {
             pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "appstream:stream").also { it.acquire() }
         } catch (t: Throwable) { Log.e("  wake lock failed: ${t.message}"); null }
         Log.i(if (wl != null) "  wake lock held (prevents doze)" else "  running without wake lock")
+
+        // Turn the phone's own screen off (like `scrcpy --turn-screen-off`). With the physical
+        // display powered off rather than left to doze/lock, the own-group virtual display keeps
+        // rendering and the app stays resumed — so the stream survives with the phone unattended.
+        if (screenOff) {
+            try {
+                PowerControl.turnMainDisplayOff()
+                Log.i("  phone screen turned OFF (stream keeps running; restored on exit)")
+                Runtime.getRuntime().addShutdownHook(Thread {
+                    try { PowerControl.turnMainDisplayOn() } catch (_: Throwable) {}
+                })
+            } catch (t: Throwable) {
+                Log.e("  could not turn phone screen off: ${t.message} (pass --screenoff=0 to skip)")
+            }
+        }
 
         Log.i("ALL STEPS PASSED. Open one of these in a browser on the same network:")
         for (ip in lanIps()) Log.i("    http://$ip:$port/")
