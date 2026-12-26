@@ -18,11 +18,10 @@ From GitHub Actions → "Build helper APK" → artifact `appstream-helper-debug-
 
 ## Run it (one-time, over adb from a PC for now)
 
-```bash
-# 0. (once) create the app-streaming association for the shell user, if you haven't:
-adb shell cmd companiondevice associate 0 com.android.shell 02:00:00:00:00:01 \
-    android.app.role.COMPANION_DEVICE_APP_STREAMING
+No association needed — this v1 uses a trusted virtual display directly (scrcpy's approach),
+not the VirtualDevice API.
 
+```bash
 # 1. push the APK somewhere shell can read it
 adb push app-debug.apk /data/local/tmp/helper.apk
 
@@ -43,10 +42,10 @@ us which part of the chain to fix:
 | Fails at | Likely cause / next move |
 |----------|--------------------------|
 | 1 system context | `ActivityThread` reflection differs on this build — adjust bootstrap |
-| 2 association | run the associate command above, or pass `--assoc=<id>` |
-| 4 device / 5 display | VirtualDevice API shape differs, or display flags — adjust |
-| 9 launch | package not installed, or launch-on-display refused |
+| 3 trusted virtual display | display flags not routed by the public API on this build — switch to the DisplayManagerGlobal reflection path scrcpy uses |
+| 6 launch | package not installed, or `am start --display` refused |
 | black browser, steps pass | target app sets `FLAG_SECURE` (e.g. Signal) — expected |
+| taps land in wrong place | DPI/scaling mismatch — report, it's a coordinate-mapping fix |
 
 ## Next
 

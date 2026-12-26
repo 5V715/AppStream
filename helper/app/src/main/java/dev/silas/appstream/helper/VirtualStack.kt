@@ -1,134 +1,85 @@
 package dev.silas.appstream.helper
 
-import android.app.PendingIntent
-import android.companion.CompanionDeviceManager
-import android.companion.virtual.VirtualDeviceManager
-import android.companion.virtual.VirtualDeviceParams
-import android.content.ComponentName
 import android.content.Context
-import android.content.Intent
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
-import android.hardware.display.VirtualDisplayConfig
-import android.hardware.input.VirtualTouchEvent
-import android.hardware.input.VirtualTouchscreen
-import android.hardware.input.VirtualTouchscreenConfig
 import android.view.Surface
-import java.util.concurrent.Executors
-import java.util.function.IntConsumer
+import kotlin.math.hypot
 
 /**
- * The phone-side chain, the same recipe decompiled from com.google.ambient.streaming:
- * association -> VirtualDevice (always-unlocked) -> trusted display (backed by the encoder
- * Surface) -> virtual touchscreen -> launch the target app -> activity listeners.
+ * The phone-side chain, done the way scrcpy's `--new-display` does it (proven working on
+ * this phone): a **trusted** virtual display via the public DisplayManager, then the shell's
+ * own `am start --display` and `input -d` commands to launch and drive the target app. We
+ * run as the shell user, so those commands and the ADD_TRUSTED_DISPLAY the trusted-display
+ * flag needs are available.
  *
- * Every public API here is API 34+. The gate is the CREATE_VIRTUAL_DEVICE permission, held
- * by the shell uid we run as. Each method throws on failure so Main can report the step.
+ * This avoids the VirtualDeviceManager @SystemApi classes (not in the public SDK) entirely.
+ * The nicer VirtualDevice path (virtual touchscreen, lock handling, secure-window signals)
+ * is a later upgrade once the chain is proven.
  */
-const val APP_STREAMING_PROFILE = "android.app.role.COMPANION_DEVICE_APP_STREAMING"
+class VirtualStack(ctx: Context) {
 
-class VirtualStack(private val ctx: Context) {
-
-    private val executor = Executors.newSingleThreadExecutor()
-
-    private var device: VirtualDeviceManager.VirtualDevice? = null
-    private var display: VirtualDisplay? = null
-    private var touchscreen: VirtualTouchscreen? = null
+    private val dm = ctx.getSystemService(DisplayManager::class.java) ?: error("no DisplayManager")
+    private val pm = ctx.packageManager
+    private var vd: VirtualDisplay? = null
     var displayId: Int = -1; private set
-    private var dispW = 0
-    private var dispH = 0
+    private var w = 0
+    private var h = 0
 
-    /** Returns the id of an app-streaming association owned by our (shell) package, or -1. */
-    fun findAssociation(): Int {
-        val cdm = ctx.getSystemService(CompanionDeviceManager::class.java)
-            ?: error("no CompanionDeviceManager")
-        // getMyAssociations() returns associations owned by the calling package (com.android.shell).
-        val assocs = cdm.myAssociations
-        for (a in assocs) {
-            if (a.deviceProfile == APP_STREAMING_PROFILE) return a.id
-        }
-        return -1
-    }
-
-    fun createDevice(associationId: Int) {
-        val vdm = ctx.getSystemService(VirtualDeviceManager::class.java)
-            ?: error("no VirtualDeviceManager (API < 34 or service unavailable)")
-        val params = VirtualDeviceParams.Builder()
-            .setName("AppStream")
-            .setLockState(VirtualDeviceParams.LOCK_STATE_ALWAYS_UNLOCKED)
-            // Keep the streamed app out of the phone's own recents.
-            .setDevicePolicy(VirtualDeviceParams.POLICY_TYPE_RECENTS, VirtualDeviceParams.DEVICE_POLICY_CUSTOM)
-            .build()
-        device = vdm.createVirtualDevice(associationId, params)
-    }
+    // Virtual display flags. The public ints are documented; the rest are passed as raw bit
+    // values because the constants are @hide — the system enforces the permission (shell has
+    // ADD_TRUSTED_DISPLAY), it does not reject the bits. Values from AOSP DisplayManager.
+    private val FLAG_PUBLIC = 1 shl 0          // 1
+    private val FLAG_TRUSTED = 1 shl 10        // 1024  (host arbitrary apps, accept input)
+    private val FLAG_OWN_DISPLAY_GROUP = 1 shl 11  // 2048 (own group so it doesn't sleep with the main screen)
+    private val FLAG_ALWAYS_UNLOCKED = 1 shl 12    // 4096 (usable while the phone is locked)
 
     fun createDisplay(surface: Surface, width: Int, height: Int, dpi: Int) {
-        val dev = device ?: error("device not created")
-        dispW = width; dispH = height
-        // A VirtualDevice display is trusted and in the device's own display group by
-        // construction, so we only need PUBLIC here; trust/own-group are implied.
-        val config = VirtualDisplayConfig.Builder("AppStreamDisplay", width, height, dpi)
-            .setSurface(surface)
-            .setFlags(DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC)
-            .build()
-        display = dev.createVirtualDisplay(config, executor, object : VirtualDisplay.Callback() {
-            override fun onStopped(d: VirtualDisplay) {}
-            override fun onPaused(d: VirtualDisplay) {}
-            override fun onResumed(d: VirtualDisplay) {}
-        }) ?: error("createVirtualDisplay returned null")
-        displayId = display!!.display.displayId
-    }
-
-    fun createTouchscreen() {
-        val dev = device ?: error("device not created")
-        val config = VirtualTouchscreenConfig.Builder(dispW, dispH)
-            .setInputDeviceName("appstream-touch")
-            .setAssociatedDisplayId(displayId)
-            .build()
-        touchscreen = dev.createVirtualTouchscreen(config)
+        w = width; h = height
+        val flags = FLAG_PUBLIC or FLAG_TRUSTED or FLAG_OWN_DISPLAY_GROUP or FLAG_ALWAYS_UNLOCKED
+        vd = dm.createVirtualDisplay("AppStream", width, height, dpi, surface, flags)
+            ?: error("createVirtualDisplay returned null (flags/permission?)")
+        displayId = vd!!.display.displayId
     }
 
     fun launch(pkg: String) {
-        val intent = ctx.packageManager.getLaunchIntentForPackage(pkg)
+        val intent = pm.getLaunchIntentForPackage(pkg)
             ?: error("no launch intent for $pkg (installed?)")
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        val pi = PendingIntent.getActivity(
-            ctx, 0, intent,
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        val comp = intent.component ?: error("no launch component for $pkg")
+        val out = exec(
+            "am", "start", "--display", displayId.toString(),
+            "-n", comp.flattenToShortString(),
+            "--activity-single-top"
         )
-        val dev = device ?: error("device not created")
-        dev.launchPendingIntent(displayId, pi, executor, IntConsumer { /* launch result code */ })
+        if (out.contains("Error", ignoreCase = true)) error("am start failed: $out")
     }
 
-    /** action: 0 down, 1 up, 2 move. x/y are already in display pixels. */
-    fun injectTouch(action: Int, x: Float, y: Float) {
-        val ts = touchscreen ?: return
-        val vAction = when (action) {
-            0 -> VirtualTouchEvent.ACTION_DOWN
-            1 -> VirtualTouchEvent.ACTION_UP
-            else -> VirtualTouchEvent.ACTION_MOVE
+    // --- input: buffer a pointer gesture and replay it with `input -d <id>` ---
+    private var downX = 0f; private var downY = 0f; private var moved = false
+
+    /** x/y are display pixels. action 0=down 1=up 2=move. */
+    fun onPointer(action: Int, x: Float, y: Float) {
+        when (action) {
+            0 -> { downX = x; downY = y; moved = false }
+            2 -> if (hypot((x - downX).toDouble(), (y - downY).toDouble()) > 20) moved = true
+            1 -> {
+                if (moved) exec("input", "-d", displayId.toString(), "swipe",
+                    downX.toInt().toString(), downY.toInt().toString(),
+                    x.toInt().toString(), y.toInt().toString(), "120")
+                else exec("input", "-d", displayId.toString(), "tap",
+                    x.toInt().toString(), y.toInt().toString())
+            }
         }
-        val ev = VirtualTouchEvent.Builder()
-            .setToolType(VirtualTouchEvent.TOOL_TYPE_FINGER)
-            .setPointerId(0)
-            .setAction(vAction)
-            .setX(x.coerceIn(0f, (dispW - 1).toFloat()))
-            .setY(y.coerceIn(0f, (dispH - 1).toFloat()))
-            .setPressure(if (vAction == VirtualTouchEvent.ACTION_UP) 0f else 1f)
-            .build()
-        ts.sendTouchEvent(ev)
     }
 
-    fun addListeners(onTop: (ComponentName?) -> Unit, onEmpty: () -> Unit) {
-        val dev = device ?: return
-        dev.addActivityListener(executor, object : VirtualDeviceManager.ActivityListener {
-            override fun onTopActivityChanged(displayId: Int, topActivity: ComponentName) = onTop(topActivity)
-            override fun onDisplayEmpty(displayId: Int) = onEmpty()
-        })
-    }
+    fun close() { try { vd?.release() } catch (_: Throwable) {} }
 
-    fun close() {
-        try { display?.release() } catch (_: Throwable) {}
-        try { device?.close() } catch (_: Throwable) {}
+    private fun exec(vararg cmd: String): String {
+        return try {
+            val p = ProcessBuilder(*cmd).redirectErrorStream(true).start()
+            val out = p.inputStream.bufferedReader().readText().trim()
+            p.waitFor()
+            out
+        } catch (t: Throwable) { "exec error: ${t.message}" }
     }
 }
