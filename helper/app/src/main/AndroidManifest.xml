@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Minimal: this APK is a code container run via app_process, not an installed app.
+     No activities, no services, no launcher entry. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application
+        android:hasCode="true"
+        android:allowBackup="false" />
+</manifest>

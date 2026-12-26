@@ -42,7 +42,8 @@ Linux box can speak every layer except that handshake identity, which it can't m
 | `docs/01-architecture.md` | Full reconstructed architecture, both paths, with evidence |
 | `docs/02-pairing-and-auth.md` | CDM association + Nearby/UKEY2 + the GMS-trust unknown |
 | `docs/03-linux-client-plan.md` | Clone-track receiver notes (blocked at pairing) |
-| `docs/04-own-receiver-plan.md` | **Build-our-own track** — pure-app design + phased build plan |
+| `docs/04-own-receiver-plan.md` | Pure-app MediaProjection plan (superseded; kept as fallback) |
+| `docs/05-on-device-virtualdevice.md` | **Current plan** — shell-driven VirtualDevice, no root/Shizuku/PC |
 | `protocol/exo_messages.proto` | The Exo signalling wire format (from Chromium) |
 | `protocol/services.md` | Manifest inventory: services, permissions, native libs |
 | `refs/` | Chromium Eche / secure_channel source (the open receiver half) |
@@ -59,9 +60,12 @@ real handshake inside GMS-in-Waydroid and bridge the stream out; (2) `scrcpy --n
 for the same outcome via a different mechanism. Runtime confirmation pending an
 older/rootable device.
 
-**Chosen direction — build our own (`docs/04`).** Rather than clone Google's protocol,
-build the same outcome as a plain no-root app: MediaProjection (single-app capture on
-Android 14+) + an AccessibilityService for input, feeding the existing vm-droid
-HTTP+OTP+transport server, with the browser as the universal receiver. Drops Google's trust
-wall entirely. Tradeoff: mirror, not a detached screen. Phase 0 is a half-day capture→
-browser spike.
+**Chosen direction — on-device VirtualDevice (`docs/05`).** On-device testing showed the
+shell user (uid 2000) holds `CREATE_VIRTUAL_DEVICE` + `ADD_TRUSTED_DISPLAY` +
+`ADD_ALWAYS_UNLOCKED_DISPLAY`, can host a real app on a separate display with the panel off
+(Duolingo confirmed), and can self-associate for the app-streaming role. So AppStream
+bundles a shell helper (started via the phone's own adbd over loopback, after a one-time
+Wireless-debugging pairing — no root, no Shizuku, no second app, no PC in normal use) that
+drives a VirtualDevice the way Google's app does, and streams it to the browser via the
+vm-droid server + OTP. `FLAG_SECURE` apps (Signal with Screen security, banking, DRM) stay
+black — not fixable at this privilege level. Building the helper now (`helper/`).

@@ -1,0 +1,31 @@
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+}
+
+// This module is NOT installed as an app. It is built as an APK whose classes.dex is run
+// via `app_process` under the shell user (like scrcpy's server). The VirtualDeviceManager
+// APIs it uses are public since API 34; the CREATE_VIRTUAL_DEVICE permission that gates
+// them is held by the shell uid (verified on-device), not by this APK's own uid.
+android {
+    namespace = "dev.silas.appstream.helper"
+    compileSdk = 35
+
+    defaultConfig {
+        applicationId = "dev.silas.appstream.helper"
+        minSdk = 34          // VirtualDeviceManager device/display/input APIs land in 34
+        targetSdk = 35
+        versionCode = 1
+        versionName = "0.1-helper"
+    }
+    buildTypes { release { isMinifyEnabled = false } }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    kotlinOptions { jvmTarget = "17" }
+}
+
+dependencies {
+    implementation("org.nanohttpd:nanohttpd-websocket:2.3.1")
+}

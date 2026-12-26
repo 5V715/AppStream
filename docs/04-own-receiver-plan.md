@@ -1,3 +1,8 @@
+> **Superseded by `docs/05-on-device-virtualdevice.md`.** On-device testing showed the
+> shell user has `CREATE_VIRTUAL_DEVICE`, so AppStream drives a real VirtualDevice instead
+> of MediaProjection — the phone can be off and stays usable, which this plan couldn't do.
+> Kept for the approach comparison and the MediaProjection fallback.
+
 # Build our own — pure-app design & build plan
 
 The clone is blocked at Google's device-trust layer (`docs/02`). This track sidesteps it
