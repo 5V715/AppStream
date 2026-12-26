@@ -14,14 +14,18 @@
     <application
         android:hasCode="true"
         android:allowBackup="false"
-        android:label="AppStream Probe">
+        android:label="AppStream">
         <activity
-            android:name=".ProbeActivity"
+            android:name=".SpikeActivity"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- grant-test probe, still runnable via: am start -n .../.ProbeActivity -->
+        <activity
+            android:name=".ProbeActivity"
+            android:exported="true" />
     </application>
 </manifest>
