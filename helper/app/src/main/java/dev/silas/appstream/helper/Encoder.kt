@@ -67,6 +67,8 @@ class Encoder(
         inputSurface = codec.createInputSurface()
     }
 
+    fun frames(): Int = frameCount
+
     fun start(onFrame: (Boolean, Long, ByteArray) -> Unit) {
         this.onFrame = onFrame
         codec.start()

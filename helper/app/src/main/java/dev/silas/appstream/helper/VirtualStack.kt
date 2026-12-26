@@ -86,6 +86,19 @@ class VirtualStack(ctx: Context) {
         }
     }
 
+    /** Best-effort: the package/activity on top of our display, or null if it can't be read. */
+    fun topActivityOnDisplay(): String? {
+        val out = exec("dumpsys", "activity", "activities")
+        val marker = "Display #$displayId"
+        val idx = out.indexOf(marker)
+        if (idx < 0) return null
+        val section = out.substring(idx, minOf(out.length, idx + 3000))
+        // Look for a resumed/top activity component (pkg/activity) in this display's section.
+        val m = Regex("(?:ResumedActivity|topResumedActivity|mResumedActivity)[^\\n]*?(\\S+/\\S+)").find(section)
+            ?: Regex("ActivityRecord\\{[^}]*\\s(\\S+/\\S+)").find(section)
+        return m?.groupValues?.get(1)
+    }
+
     fun close() { try { vd?.release() } catch (_: Throwable) {} }
 
     private fun exec(vararg cmd: String): String {

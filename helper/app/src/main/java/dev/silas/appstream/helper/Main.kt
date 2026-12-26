@@ -56,6 +56,31 @@ object Main {
         for (ip in lanIps()) Log.i("    http://$ip:$port/")
         Log.i("(Ctrl-C to stop.)")
 
+        // Watchdog: report encoder output every 2s. When the screen darkens, this shows
+        // whether frames stopped (display powered off / dozed) or keep flowing (app left the
+        // display, so we're encoding a blank screen). It also re-pins the app if it left.
+        Thread {
+            var last = 0
+            var blankStreak = 0
+            while (true) {
+                try { Thread.sleep(2000) } catch (_: InterruptedException) { break }
+                val now = encoder.frames()
+                val delta = now - last
+                last = now
+                val topOnDisplay = stack.topActivityOnDisplay()
+                Log.i("  [watchdog] frames/2s=$delta  top-on-display=$topOnDisplay")
+                // If frames still flow but the target app is no longer on our display, re-pin it.
+                if (delta > 0 && topOnDisplay != null && !topOnDisplay.contains(pkg)) {
+                    blankStreak++
+                    if (blankStreak >= 2) {
+                        Log.i("  [watchdog] $pkg left the display — relaunching")
+                        try { stack.launch(pkg) } catch (t: Throwable) { Log.e("  relaunch failed: ${t.message}") }
+                        blankStreak = 0
+                    }
+                } else blankStreak = 0
+            }
+        }.apply { isDaemon = true }.start()
+
         Looper.loop()
     }
 
