@@ -1,7 +1,16 @@
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.TimeZone
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
 }
+
+// A build tag logged at startup so you can tell which APK you're actually running.
+val buildTag: String = SimpleDateFormat("MMdd-HHmm'Z'").apply {
+    timeZone = TimeZone.getTimeZone("UTC")
+}.format(Date())
 
 // This module is NOT installed as an app. It is built as an APK whose classes.dex is run
 // via `app_process` under the shell user (like scrcpy's server). The VirtualDeviceManager
@@ -17,7 +26,9 @@ android {
         targetSdk = 35
         versionCode = 1
         versionName = "0.1-helper"
+        buildConfigField("String", "BUILD_TAG", "\"$buildTag\"")
     }
+    buildFeatures { buildConfig = true }
     buildTypes { release { isMinifyEnabled = false } }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

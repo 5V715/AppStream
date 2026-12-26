@@ -25,7 +25,7 @@ object Main {
         val bitRate = (a["bitrate"] ?: "8000000").toInt()
         val fps = (a["fps"] ?: "30").toInt()
 
-        Log.i("AppStream helper starting: pkg=$pkg ${w}x$h@$dpi port=$port")
+        Log.i("AppStream helper build ${BuildConfig.BUILD_TAG} starting: pkg=$pkg ${w}x$h@$dpi port=$port")
 
         SystemContext.ensureMainLooper()
         val ctx = step("1 system context") { SystemContext.get() } ?: return
