@@ -59,8 +59,9 @@ class VirtualStack(private val ctx: Context) {
         if (assoc < 0) error("no app-streaming association and couldn't create one")
         Log.i("  using association id $assoc")
 
-        val vdm = ctx.getSystemService("virtualdevice")
-            ?: error("no virtualdevice service")
+        // Build the VirtualDeviceManager on a shell-package context, or createVirtualDevice
+        // looks the association up under package "android" and fails with "No association".
+        val vdm = virtualDeviceManagerAsShell()
         val paramsCls = Class.forName("android.companion.virtual.VirtualDeviceParams")
         val builderCls = Class.forName("android.companion.virtual.VirtualDeviceParams\$Builder")
         val builder = builderCls.getConstructor().newInstance()
@@ -83,6 +84,25 @@ class VirtualStack(private val ctx: Context) {
         } ?: error("no createVirtualDisplay(3) on VirtualDevice")
         val vd = m.invoke(device, config, null, null) as VirtualDisplay
         displayId = vd.display.displayId
+    }
+
+    /** VirtualDeviceManager bound to a com.android.shell context (so association lookup works). */
+    private fun virtualDeviceManagerAsShell(): Any {
+        val fake = FakeContext(ctx)
+        val binder = Class.forName("android.os.ServiceManager")
+            .getMethod("getService", String::class.java).invoke(null, "virtualdevice")
+            ?: error("virtualdevice service not registered")
+        val ifaceCls = Class.forName("android.companion.virtual.IVirtualDeviceManager")
+        val iface = Class.forName("android.companion.virtual.IVirtualDeviceManager\$Stub")
+            .getMethod("asInterface", android.os.IBinder::class.java)
+            .invoke(null, binder)
+        val vdmCls = Class.forName("android.companion.virtual.VirtualDeviceManager")
+        val ctor = vdmCls.declaredConstructors.firstOrNull { c ->
+            c.parameterTypes.size == 2 && c.parameterTypes.any { it == Context::class.java }
+        } ?: error("no VirtualDeviceManager(iface, Context) constructor")
+        ctor.isAccessible = true
+        val args = ctor.parameterTypes.map { if (it == Context::class.java) fake else iface }
+        return ctor.newInstance(*args.toTypedArray())
     }
 
     // hidden DisplayManager flag bits (system enforces the permission, not the bits)
