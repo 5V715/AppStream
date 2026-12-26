@@ -1,8 +1,27 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Minimal: this APK is a code container run via app_process, not an installed app.
-     No activities, no services, no launcher entry. -->
+<!-- This APK serves two roles from one file:
+     1. a code container run via `app_process` under the shell uid (the streaming engine, Main), and
+     2. an installable app with a launcher ProbeActivity, used to test whether a normal app's own
+        uid can be granted the privileged display/input permissions (path A). -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.ADD_TRUSTED_DISPLAY" />
+    <uses-permission android:name="android.permission.ADD_ALWAYS_UNLOCKED_DISPLAY" />
+    <uses-permission android:name="android.permission.INJECT_EVENTS" />
+    <uses-permission android:name="android.permission.CREATE_VIRTUAL_DEVICE" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+
     <application
         android:hasCode="true"
-        android:allowBackup="false" />
+        android:allowBackup="false"
+        android:label="AppStream Probe">
+        <activity
+            android:name=".ProbeActivity"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
 </manifest>
