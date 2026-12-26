@@ -177,6 +177,10 @@ class VirtualStack(private val ctx: Context) {
         legacyDisplay = dm.createVirtualDisplay("AppStream", width, height, dpi, surface, flags)
             ?: error("createVirtualDisplay returned null")
         displayId = legacyDisplay!!.display.displayId
+        // The own-group display dozes after ~10s unless its group is held awake. A PARTIAL wake
+        // lock only keeps the CPU up; a SCREEN_BRIGHT lock bound to this display id keeps the
+        // display's power group on, so it keeps rendering with the phone screen off.
+        acquireDisplayWakeLock(displayId)
     }
 
     /**
