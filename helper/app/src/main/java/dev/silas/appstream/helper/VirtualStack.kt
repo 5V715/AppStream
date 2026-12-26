@@ -42,8 +42,12 @@ class VirtualStack(private val ctx: Context) {
             usingVirtualDevice = true
             Log.i("  display via VirtualDevice (independent group — survives screen-off)")
         } catch (t: Throwable) {
-            Log.e("  VirtualDevice path failed (${t.message}); falling back to legacy trusted display")
-            t.stackTrace.take(4).forEach { Log.e("    at $it") }
+            // Reflection wraps the real error in InvocationTargetException.targetException.
+            val cause = (t as? java.lang.reflect.InvocationTargetException)?.targetException
+                ?: (t as? java.lang.reflect.UndeclaredThrowableException)?.undeclaredThrowable
+                ?: t.cause ?: t
+            Log.e("  VirtualDevice path failed: ${cause.javaClass.name}: ${cause.message}")
+            cause.stackTrace.take(8).forEach { Log.e("    at $it") }
             createViaLegacy(surface, width, height, dpi)
             usingVirtualDevice = false
             Log.i("  display via legacy trusted display (may sleep with the phone screen)")
