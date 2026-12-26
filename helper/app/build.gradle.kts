@@ -42,6 +42,7 @@ dependencies {
     // On-device adb client (wireless debugging) so the app can self-start the shell-uid engine.
     implementation("com.github.MuntashirAkon:libadb-android:3.1.1")
     implementation("org.conscrypt:conscrypt-android:2.5.3")
-    // Self-signed X.509 cert for the adb TLS identity.
-    implementation("org.bouncycastle:bcpkix-jdk18on:1.78.1")
+    // Self-signed X.509 cert for the adb TLS identity. Match libadb's bcprov (jdk15to18:1.81)
+    // to avoid duplicate BouncyCastle classes.
+    implementation("org.bouncycastle:bcpkix-jdk15to18:1.81")
 }
