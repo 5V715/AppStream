@@ -47,7 +47,7 @@ object Main {
         )
         step("4 start encoder") { encoder.start { key, pts, bytes -> ws.broadcastFrame(key, pts, bytes) } } ?: return
         step("5 start web server") { ws.startSafely() } ?: return
-        val launched = if (desktop) step("6 launch desktop (home) on display") { stack.launchHome() }
+        val launched = if (desktop) step("6 desktop on display") { if (a["home"] == "none") Log.i("  leaving home to the system") else stack.launchHome() }
                        else step("6 launch $pkg on display") { stack.launch(pkg) }
         if (launched == null) return
 
