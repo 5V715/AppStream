@@ -47,9 +47,11 @@ object Main {
         )
         step("4 start encoder") { encoder.start { key, pts, bytes -> ws.broadcastFrame(key, pts, bytes) } } ?: return
         step("5 start web server") { ws.startSafely() } ?: return
-        val launched = if (desktop) step("6 desktop on display") { if (a["home"] == "none") Log.i("  leaving home to the system") else stack.launchHome() }
-                       else step("6 launch $pkg on display") { stack.launch(pkg) }
-        if (launched == null) return
+        // Desktop: Android itself puts its secondary-display launcher on a decorated display. Never
+        // start the phone's own launcher there: it also runs Recents and gestures, and a second
+        // instance breaks app switching on the phone until a reboot.
+        if (desktop) Log.i("STEP 6 desktop: home is provided by the system")
+        else if (step("6 launch $pkg on display") { stack.launch(pkg) } == null) return
 
         // Hold a wake lock so the device doesn't doze — a virtual display stops rendering
         // while the device is dozing (Android 17 behavior), which turns the stream black.

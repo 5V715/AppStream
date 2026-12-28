@@ -26,10 +26,29 @@ def state(tag):
 sh("settings put global hide_error_dialogs 1"); time.sleep(5)
 print("SECONDARY_HOME", sh("cmd package query-activities --brief -a android.intent.action.MAIN -c android.intent.category.SECONDARY_HOME"))
 apk = sh("pm path dev.silas.appstream.helper").strip().split("package:")[-1]
-state("baseline")
-for home in ("none", "primary"):
-    p = subprocess.Popen(["adb", "shell", f"CLASSPATH={apk} app_process / dev.silas.appstream.helper.Main --mode=desktop --home={home} --w=1280 --h=720 --dpi=160 --port=8080"], stdout=open(f"{home}.log", "w"), stderr=subprocess.STDOUT)
-    time.sleep(15); state(home)
-    print("STATE", home, "end", tops())
-    sh("pkill -f 'helper.[M]ain'"); time.sleep(4); p.kill(); state(home + "_stopped")
-    print("ENGINE", home, [l for l in open(f"{home}.log").read().splitlines() if "STEP" in l or "FAIL" in l or "watchdog" in l][:9])
+fails = []
+def check(ok, m):
+    print(("PASS " if ok else "FAIL ") + m); ok or fails.append(m)
+HOME, DESK = "NexusLauncherActivity", "SecondaryDisplayLauncher"
+def focus(): return " ".join(l for l in sh("dumpsys window displays").splitlines() if "mCurrentFocus" in l)
+def phone_ok(tag):
+    sh("input keyevent 224"); time.sleep(1); sh("wm dismiss-keyguard"); time.sleep(2)
+    for key, name in ((187, "Recents"), (3, "Home")):
+        sh("am start -W -n com.android.settings/.Settings"); time.sleep(3)
+        sh(f"input -d 0 keyevent {key}"); time.sleep(4)
+        check(HOME in focus(), f"{tag}: {name} works on the phone")
+phone_ok("before")
+p = subprocess.Popen(["adb", "shell", f"CLASSPATH={apk} app_process / dev.silas.appstream.helper.Main --mode=desktop --w=1280 --h=720 --dpi=160 --port=8080"], stdout=open("engine.log", "w"), stderr=subprocess.STDOUT)
+time.sleep(15)
+disp = re.search(r"display id (\d+)", open("engine.log").read())[1]
+top = lambda: (tops().get(disp) or ["none"])[0]
+check(DESK in top(), f"desktop launcher is on the virtual display ({top()})")
+sh(f"am start -W --display {disp} -n com.android.settings/.Settings"); time.sleep(3)
+check("Settings" in top(), "an app opens on the desktop")
+sh(f"input -d {disp} keyevent 3"); time.sleep(4)
+check(DESK in top(), f"Home key brings the desktop launcher back ({top()})")
+phone_ok("while streaming")
+check(DESK in str(tops().get(disp)), "desktop launcher still there after using the phone")
+sh("pkill -f 'helper.[M]ain'"); time.sleep(4); p.kill()
+phone_ok("after stopping")
+print("RESULT", "FAILED" if fails else "OK"); sys.exit(bool(fails))

@@ -1,5 +1,5 @@
-name: Desktop probe
-on: { push: { paths: ['helper/ci/desktop_probe.py', '.github/workflows/desktop-probe.yml'] }, workflow_dispatch: {} }
+name: Desktop check
+on: { push: { paths: ['helper/**', '.github/workflows/desktop-check.yml'] }, workflow_dispatch: {} }
 jobs:
   probe:
     runs-on: ubuntu-latest
@@ -25,4 +25,4 @@ jobs:
           profile: pixel_6
           script: |
             adb install -r helper/app/build/outputs/apk/debug/app-debug.apk
-            python3 helper/ci/desktop_probe.py
+            python3 helper/ci/desktop_check.py

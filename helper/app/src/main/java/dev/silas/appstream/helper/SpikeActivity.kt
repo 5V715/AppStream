@@ -87,6 +87,7 @@ class SpikeActivity : Activity() {
                     background("RUN FAILED") { connectAndRun(p, target, full) }
                 }
             },
+            button("Stop streaming") { background("STOP FAILED") { if (connect(null)) stopEngine(); UiLog.add("stopped") } },
             button("Copy log") {
                 getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("AppStream log", UiLog.text()))
                 Toast.makeText(this, "Log copied", Toast.LENGTH_SHORT).show()
@@ -149,17 +150,28 @@ class SpikeActivity : Activity() {
 
     // ---- streaming ----
 
-    private fun connectAndRun(port: Int?, target: String, full: Boolean) {
+    private fun connect(port: Int?): Boolean {
         val mgr = AdbManager.get(applicationContext)
         var ok = mgr.isConnected
         if (!ok && port != null) { UiLog.add("connecting to 127.0.0.1:$port …"); ok = mgr.connect("127.0.0.1", port) }
         if (!ok) { UiLog.add("looking for wireless debugging on this phone …"); ok = mgr.autoConnect(applicationContext, 20_000) }
-        if (!ok) { UiLog.add("could not connect: is Wireless debugging on, and is this app paired?"); return }
-        UiLog.add("CONNECT OK")
+        UiLog.add(if (ok) "CONNECT OK" else "could not connect: is Wireless debugging on, and is this app paired?")
+        return ok
+    }
+
+    private fun shell(cmd: String, line: (String) -> Unit) =
+        BufferedReader(InputStreamReader(AdbManager.get(applicationContext).openStream("shell:$cmd").openInputStream())).forEachLine(line)
+
+    /** Also ends an engine left over from an earlier run. [M] keeps pkill from matching its own shell. */
+    private fun stopEngine() = shell("pkill -f 'appstream.helper.[M]ain'; sleep 1") { UiLog.add(it) }
+
+    private fun connectAndRun(port: Int?, target: String, full: Boolean) {
+        if (!connect(port)) return
+        stopEngine()   // two engines would fight over the port
         val mode = if (full) "--mode=desktop --w=1280 --h=720 --dpi=160" else "--mode=app --pkg=$target --w=1080 --h=1920 --dpi=320"
         val cmd = "CLASSPATH=${applicationInfo.sourceDir} app_process / dev.silas.appstream.helper.Main $mode --port=8080"
         UiLog.add(cmd)
-        BufferedReader(InputStreamReader(mgr.openStream("shell:$cmd").openInputStream())).forEachLine { UiLog.add(it) }
+        shell(cmd) { UiLog.add(it) }
         UiLog.add("engine stopped")
     }
 }

@@ -227,25 +227,6 @@ class VirtualStack(private val ctx: Context) {
         if (out.contains("Error", ignoreCase = true)) error("am start failed: $out")
     }
 
-    /** Desktop mode: put the device's home launcher on the display so any app can be opened. */
-    fun launchHome() {
-        val home = android.content.Intent(android.content.Intent.ACTION_MAIN)
-            .addCategory(android.content.Intent.CATEGORY_HOME)
-        val ri = pm.resolveActivity(home, 0)
-        val ai = ri?.activityInfo
-        if (ai != null) {
-            val comp = android.content.ComponentName(ai.packageName, ai.name)
-            val out = exec("am", "start", "--display", displayId.toString(),
-                "-n", comp.flattenToShortString())
-            Log.i("  launched home ${comp.flattenToShortString()} on display $displayId")
-            if (out.contains("Error", ignoreCase = true)) Log.e("  home launch warning: ${out.trim()}")
-        } else {
-            exec("am", "start", "--display", displayId.toString(),
-                "-a", "android.intent.action.MAIN", "-c", "android.intent.category.HOME")
-            Log.i("  launched HOME intent on display $displayId (no resolved launcher)")
-        }
-    }
-
     private var downX = 0f; private var downY = 0f; private var moved = false
     fun onPointer(action: Int, x: Float, y: Float) {
         when (action) {
