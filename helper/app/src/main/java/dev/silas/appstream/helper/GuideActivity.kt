@@ -129,7 +129,7 @@ class GuideActivity : Activity() {
                 title("Show the pairing code")
                 if (!isInMultiWindowMode) button("Open ${name("adb_wireless_settings", "Wireless debugging")} next to this app") { openWirelessDebugging() }
                 note()
-                body("In Settings: 1 turn the switch on, 2 tap ${name("adb_pair_method_code_title", "Pair device with pairing code")}. I'll notice when the code appears.")
+                body("In Settings: 1 turn the switch on, 2 scroll down and tap “${name("adb_pair_method_code_title", "Pair device with pairing code")}” (not the QR code). I'll notice when the code appears.")
                 picture(name("adb_wireless_settings", "Wireless debugging"), listOf(
                     Row(name("adb_wireless_settings", "Wireless debugging"), null, badge = "1", switch = true),
                     Row(name("adb_wireless_ip_addr_preference_title", "IP address & Port"), "192.168.1.20:", port = "37215", portNote = "connect port: found automatically"),

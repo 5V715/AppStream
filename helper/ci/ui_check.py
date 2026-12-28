@@ -79,7 +79,7 @@ else: print("DIRECT yes")
 check(vis("^Use wireless debugging$|Pair device with pairing code|IP address"), "the button lands on the Wireless debugging page itself")
 tap("^(Use wireless debugging|Off)$|main_switch"); tap("^Allow$", 3); time.sleep(4); shot("g4")
 for _ in range(6):
-    if vis("^Pair device with pairing code$"): break
+    if any(t == "Pair device with pairing code" and (b[1] + b[3]) / 2 < 2150 for t, b, _ in allnodes()): break   # clear of the gesture bar
     y = 2000 if HOW == "guide" else 1800; adb("shell", "input", "swipe", "540", str(y), "540", str(y - 500), "400"); time.sleep(2)
 print("BEFOREDIALOG", dump()[:30]); tap("^Pair device with pairing code$"); time.sleep(3); shot("dialog")
 code = next((m[0] for t, _, _ in allnodes() for m in [re.fullmatch(r"\d{6}", t.strip())] if m), None)
