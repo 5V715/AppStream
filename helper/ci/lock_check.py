@@ -68,7 +68,7 @@ unlock(); check(panel() == "On", "and wakes normally")
 # --- single app with the phone properly locked, lying on the desk ---
 unlock(); print("LINES", [l for l in open("e.log").read().splitlines() if "power" in l or "lock" in l][-6:])
 p = start("--mode=app --pkg=com.android.settings --w=1080 --h=1920 --dpi=320"); next_minute(); ck = login(codes())[1]
-picture(ck, "app_first"); time.sleep(4); check(locked(), "single app: phone is really locked"); check(panel() == "Off", "single app: phone is dark")
+picture(ck, "app_first"); time.sleep(6); check(locked(), "single app: phone is really locked"); check(panel() == "Off", "single app: phone is dark")
 def alive(tag):
     ws = stream(ck, timeout=1)
     def drain(sec):
@@ -83,11 +83,11 @@ def alive(tag):
         n += drain(3)
     ws.close(); check(n > 5, f"single app: scrolling works {tag} ({n} frames)")
 alive("while locked"); time.sleep(45); check(locked() and panel() == "Off", "single app: still locked and dark a minute later"); alive("a minute later"); picture(ck, "app_locked")
-sh("input keyevent 26"); time.sleep(3); a = panel(); print("POWER1", a, locked()); alive("after pressing power")
+sh("input keyevent 26"); time.sleep(5); a = panel(); print("POWER1", a, locked()); alive("after pressing power")
 if a == "On":   # shared power state (Android 17): the button toggles the screen
-    check(locked(), "power shows the lock screen"); sh("input keyevent 26"); time.sleep(3)
+    check(locked(), "power shows the lock screen"); sh("input keyevent 26"); time.sleep(5)
     check(panel() == "Off" and locked(), "power again: dark and locked"); alive("after pressing power twice")
-sh("input keyevent 26"); time.sleep(3); unlock(); time.sleep(1); check(not locked() and panel() == "On", "phone can be unlocked and used"); alive("while the phone is in use")
+sh("input keyevent 26"); time.sleep(5); unlock(); time.sleep(1); check(not locked() and panel() == "On", "phone can be unlocked and used"); alive("while the phone is in use")
 print("LINES", [l for l in open("e.log").read().splitlines() if "power" in l or "lock" in l or "Error" in l][-9:]); stop(p); check(panel() == "On", "screen is on after stopping")
 print("ELOG", [l for l in open("e.log").read().splitlines() if "panel" in l or "FAIL" in l])
 print("RESULT", "FAILED" if fails else "OK"); sys.exit(bool(fails))

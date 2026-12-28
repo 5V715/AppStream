@@ -251,10 +251,17 @@ class VirtualStack(private val ctx: Context) {
 
     private fun lockNow() {
         // Sleeping alone locks only after the "lock after screen timeout" delay from the settings.
-        val wms = Class.forName("android.view.WindowManagerGlobal").getMethod("getWindowManagerService").invoke(null)!!
+        // Straight to the service: WindowManagerGlobal needs app start-up state that we don't have.
+        val binder = Class.forName("android.os.ServiceManager").getMethod("getService", String::class.java).invoke(null, "window")
+        val wms = Class.forName("android.view.IWindowManager\$Stub").getMethod("asInterface", android.os.IBinder::class.java).invoke(null, binder)!!
         wms.javaClass.getMethod("lockNow", android.os.Bundle::class.java).invoke(wms, null)
     }
-    private fun wake() = exec("input", "-d", displayId.toString(), "keyevent", "224")
+    /** Wakes the shared power group, then sets the panel once Android has finished turning it on. */
+    private fun wakeWithPanel(on: Boolean, pm: android.os.PowerManager) {
+        exec("input", "-d", displayId.toString(), "keyevent", "224")
+        for (i in 1..20) { if (PowerControl.phoneAwake(pm)) break; Thread.sleep(100) }
+        repeat(3) { Thread.sleep(400); PowerControl.panelPower(on) }
+    }
 
     /**
      * Phone locked and dark, stream running. Where our display has its own power group, sleeping the
@@ -267,10 +274,10 @@ class VirtualStack(private val ctx: Context) {
         Thread.sleep(1500)
         if (legacyDisplay?.display?.state == android.view.Display.STATE_ON) { Log.i("  phone locked and asleep"); return }
         acquireDisplayWakeLock(0)
-        wake(); PowerControl.panelPower(false)
+        val pm = ctx.getSystemService(android.os.PowerManager::class.java)
+        wakeWithPanel(false, pm)
         Log.i("  phone locked, panel off (stream shares its power state)")
         Thread {
-            val pm = ctx.getSystemService(android.os.PowerManager::class.java)
             val km = ctx.getSystemService(android.app.KeyguardManager::class.java)
             var dark = true; var idleSince = 0L
             while (true) try {
@@ -278,8 +285,8 @@ class VirtualStack(private val ctx: Context) {
                 val now = android.os.SystemClock.elapsedRealtime()
                 if (!PowerControl.phoneAwake(pm)) {
                     // The power button was pressed: it toggles the phone's screen, not the stream.
-                    lockNow(); wake()
-                    dark = !dark; PowerControl.panelPower(!dark); idleSince = now
+                    lockNow(); dark = !dark
+                    wakeWithPanel(!dark, pm); idleSince = now
                     Log.i("  power button: phone screen ${if (dark) "off" else "on"}")
                 } else if (!dark) {
                     if (!km.isKeyguardLocked) idleSince = now
