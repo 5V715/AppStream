@@ -21,6 +21,15 @@ class AdbManager private constructor(ctx: Context) : AbsAdbConnectionManager() {
     override fun getDeviceName(): String = "AppStream"
 
     companion object {
+        /**
+         * A new connection manager, dropping the old one. Android cuts this app's network while the
+         * screen is dark, which can leave the old connection hanging with its locks held.
+         */
+        fun fresh(ctx: Context): AdbManager = synchronized(this) {
+            instance?.let { old -> Thread { try { old.close() } catch (_: Exception) {} }.apply { isDaemon = true }.start() }
+            AdbManager(ctx).also { instance = it }
+        }
+
         @Volatile private var instance: AdbManager? = null
         fun get(ctx: Context): AdbManager =
             instance ?: synchronized(this) { instance ?: AdbManager(ctx).also { instance = it } }

@@ -52,7 +52,7 @@ object Pairing {
     fun isPaired(ctx: Context) =
         ctx.getSharedPreferences("spike", Context.MODE_PRIVATE).getBoolean("paired", false)
 
-    fun showCodePrompt(ctx: Context, text: String = "Open \"Pair device with pairing code\", then type the code here.") {
+    fun showCodePrompt(ctx: Context, text: String = "Tap the arrow to enter the code from \"Pair device with pairing code\".") {
         // Mutable: the system has to add the typed reply to this intent.
         val pi = PendingIntent.getBroadcast(ctx, 0, Intent(ctx, PairingReceiver::class.java)
             .addFlags(Intent.FLAG_RECEIVER_FOREGROUND),

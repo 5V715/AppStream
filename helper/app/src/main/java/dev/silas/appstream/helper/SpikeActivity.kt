@@ -151,8 +151,8 @@ class SpikeActivity : Activity() {
     // ---- streaming ----
 
     private fun connect(port: Int?): Boolean {
-        val mgr = AdbManager.get(applicationContext)
-        var ok = mgr.isConnected
+        val mgr = AdbManager.fresh(applicationContext)
+        var ok = false
         if (!ok && port != null) { UiLog.add("connecting to 127.0.0.1:$port …"); ok = mgr.connect("127.0.0.1", port) }
         if (!ok) { UiLog.add("looking for wireless debugging on this phone …"); ok = mgr.autoConnect(applicationContext, 20_000) }
         UiLog.add(if (ok) "CONNECT OK" else "could not connect: is Wireless debugging on, and is this app paired?")

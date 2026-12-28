@@ -73,7 +73,11 @@ code = next((m[0] for t, _, _ in allnodes() for m in [re.fullmatch(r"\d{6}", t.s
 print("CODE", code); check(bool(code), "system pairing dialog shows a code")
 if code:
     adb("shell", "cmd", "statusbar", "expand-notifications"); time.sleep(3)
-    if not any(t == "Enter code" for t, _, _ in allnodes()): tap("^AppStream pairing$", 2)   # collapsed on Android 17
+    ns = allnodes()
+    if not any(t == "Enter code" for t, _, _ in ns):   # collapsed on Android 17: use its arrow
+        y = next((b[1] for t, b, _ in ns if t == "AppStream pairing"), 0)
+        arrow = [b for t, b, _ in ns if t == "Expand" and abs(b[1] - y) < 60]; print("ARROW", y, arrow)
+        if arrow: b = arrow[0]; adb("shell", "input", "tap", str((b[0]+b[2])//2), str((b[1]+b[3])//2)); time.sleep(3)
     if not tap("^Enter code$", 2): shot("shade")
     adb("shell", "input", "text", code); time.sleep(2); shot("reply")
     tap("remote_input_send", 3); time.sleep(12); shot("paired")
