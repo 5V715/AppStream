@@ -90,40 +90,53 @@ object Pairing {
         return ok
     }
 
-    /** Finds the pairing service announced by THIS phone while its pairing dialog is open. */
+    /** Waits for the pairing service that THIS phone announces while its pairing dialog is open. */
     fun findPairingPort(ctx: Context, timeoutMs: Long): Pair<String, Int>? {
-        val nsd = ctx.getSystemService(NsdManager::class.java)
         val found = AtomicReference<Pair<String, Int>?>()
         val done = CountDownLatch(1)
+        watch(ctx) { if (it != null) { found.set(it); done.countDown() } }.use { done.await(timeoutMs, TimeUnit.MILLISECONDS) }
+        return found.get()
+    }
+
+    /** Reports address and port while the pairing dialog is open, null once it closes. */
+    fun watch(ctx: Context, report: (Pair<String, Int>?) -> Unit): AutoCloseable {
+        val nsd = ctx.getSystemService(NsdManager::class.java)
         val exec = Executors.newSingleThreadExecutor()
-        val resolvers = mutableListOf<NsdManager.ServiceInfoCallback>()
+        val resolvers = HashMap<String, NsdManager.ServiceInfoCallback>()     // guarded by itself
+        var current: String? = null                                          // only touched on exec
         val discovery = object : NsdManager.DiscoveryListener {
             override fun onServiceFound(info: NsdServiceInfo) {
+                val name = info.serviceName
                 val cb = object : NsdManager.ServiceInfoCallback {
                     override fun onServiceUpdated(s: NsdServiceInfo) {
                         // Ignore other devices on the network that are also in pairing mode.
                         val mine = s.hostAddresses.firstOrNull { NetworkInterface.getByInetAddress(it) != null } ?: return
                         UiLog.add("found pairing service at ${mine.hostAddress}:${s.port}")
-                        found.set(mine.hostAddress!! to s.port); done.countDown()
+                        current = name; report(mine.hostAddress!! to s.port)
                     }
                     override fun onServiceInfoCallbackRegistrationFailed(e: Int) { UiLog.add("mDNS resolve failed: $e") }
-                    override fun onServiceLost() {}
+                    override fun onServiceLost() { if (current == name) { current = null; report(null) } }
                     override fun onServiceInfoCallbackUnregistered() {}
                 }
-                synchronized(resolvers) { resolvers.add(cb) }
+                synchronized(resolvers) { if (resolvers.containsKey(name)) return; resolvers[name] = cb }
                 nsd.registerServiceInfoCallback(info, exec, cb)
             }
-            override fun onStartDiscoveryFailed(t: String, e: Int) { UiLog.add("mDNS discovery failed: $e"); done.countDown() }
+            override fun onServiceLost(i: NsdServiceInfo) {
+                val cb = synchronized(resolvers) { resolvers.remove(i.serviceName) } ?: return
+                try { nsd.unregisterServiceInfoCallback(cb) } catch (_: Exception) {}
+                exec.execute { if (current == i.serviceName) { current = null; report(null) } }
+            }
+            override fun onStartDiscoveryFailed(t: String, e: Int) { UiLog.add("mDNS discovery failed: $e") }
             override fun onStopDiscoveryFailed(t: String, e: Int) {}
             override fun onDiscoveryStarted(t: String) {}
             override fun onDiscoveryStopped(t: String) {}
-            override fun onServiceLost(i: NsdServiceInfo) {}
         }
         nsd.discoverServices(SERVICE, NsdManager.PROTOCOL_DNS_SD, discovery)
-        done.await(timeoutMs, TimeUnit.MILLISECONDS)
-        try { nsd.stopServiceDiscovery(discovery) } catch (_: Exception) {}
-        synchronized(resolvers) { resolvers.forEach { try { nsd.unregisterServiceInfoCallback(it) } catch (_: Exception) {} } }
-        return found.get()
+        return AutoCloseable {
+            try { nsd.stopServiceDiscovery(discovery) } catch (_: Exception) {}
+            synchronized(resolvers) { resolvers.values.toList().also { resolvers.clear() } }
+                .forEach { try { nsd.unregisterServiceInfoCallback(it) } catch (_: Exception) {} }
+        }
     }
 }
 

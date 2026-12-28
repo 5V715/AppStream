@@ -1,18 +1,15 @@
 package dev.silas.appstream.helper
 
-import android.Manifest
 import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Typeface
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.provider.Settings
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
@@ -69,24 +66,12 @@ class SpikeActivity : Activity() {
         fun add(vararg v: View) = v.forEach { form.addView(it, MATCH_PARENT, WRAP_CONTENT) }
 
         // 1. Pair
-        val port = field("Pairing port", number = true)
-        val code = field("Pairing code", number = true)
         pairHeader = label("", 16f).apply { isClickable = true; isFocusable = true; minHeight = dp(48); gravity = Gravity.CENTER_VERTICAL
             setOnClickListener { pairOpen = pairBody.visibility != View.VISIBLE; refresh() } }
         pairBody = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            addView(button("Pair using a notification") { startNotificationPairing() }, MATCH_PARENT, WRAP_CONTENT)
-            addView(label("Or type both yourself (split screen):", 13f))
-            addView(LinearLayout(context).apply {
-                addView(port, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-                addView(code, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-                addView(button("Pair") {
-                    val p = port.text.toString().toIntOrNull()
-                    val c = code.text.toString()
-                    if (p == null || c.length != 6) UiLog.add("enter the pairing port and the 6-digit code")
-                    else background("PAIR FAILED") { if (Pairing.pair(applicationContext, "127.0.0.1", p, c)) pairOpen = null; runOnUiThread { refresh() } }
-                }, WRAP_CONTENT, WRAP_CONTENT)
-            }, MATCH_PARENT, WRAP_CONTENT)
+            addView(label("Lets AppStream start the stream on this phone. The guide takes you through it, about 2 minutes.", 14f, 0))
+            addView(button("Open the setup guide") { startActivity(Intent(this@SpikeActivity, GuideActivity::class.java)) }, MATCH_PARENT, WRAP_CONTENT)
         }
 
         // Shown while a stream runs: where to open it, and the login code
@@ -194,29 +179,6 @@ class SpikeActivity : Activity() {
 
     private fun background(label: String, body: () -> Unit) {
         Thread { try { body() } catch (e: Throwable) { UiLog.error(label, e) } }.start()
-    }
-
-    // ---- pairing through the notification ----
-
-    private fun startNotificationPairing() {
-        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
-            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
-        else promptAndOpenSettings()
-    }
-
-    override fun onRequestPermissionsResult(rc: Int, p: Array<out String>, r: IntArray) {
-        if (r.firstOrNull() == PackageManager.PERMISSION_GRANTED) promptAndOpenSettings()
-        else UiLog.add("notifications are blocked: allow them for AppStream, or type port and code yourself")
-    }
-
-    private fun promptAndOpenSettings() {
-        Pairing.showCodePrompt(this)
-        val key = "toggle_adb_wireless"   // scrolls Developer options to "Wireless debugging"
-        try {
-            startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)
-                .putExtra(":settings:fragment_args_key", key)
-                .putExtra(":settings:show_fragment_args", Bundle().apply { putString(":settings:fragment_args_key", key) }))
-        } catch (e: Exception) { UiLog.error("could not open Developer options", e) }
     }
 
     // ---- streaming ----

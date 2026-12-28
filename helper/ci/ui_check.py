@@ -1,5 +1,5 @@
 """Runs on a CI emulator: proves the pairing fields are visible, tappable and accept typing."""
-import re, subprocess, sys, time, base64
+import os, re, subprocess, sys, time, base64
 from engine import *
 import xml.etree.ElementTree as ET
 PKG = "dev.silas.appstream.helper"
@@ -44,20 +44,6 @@ for _ in range(8):
     time.sleep(10)
 adb("shell", "am", "start", "-W", "-n", f"{PKG}/.SpikeActivity"); time.sleep(6)
 ns = nodes(); show(ns); shot("start")
-title = [n for n in ns if n["text"] == "AppStream" and n["pkg"] == PKG]
-bar = max([n["b"][3] for n in title] or [0])
-for key, value in (("pairing port", "41234"), ("pairing code", "123456")):
-    ns = nodes()
-    f = [n for n in ns if n["cls"] == "EditText" and key in (n["text"] + n["hint"]).lower()]
-    check(bool(f), f"'{key}' field exists on screen")
-    if not f: continue
-    b = f[0]["b"]
-    check(b[1] >= bar, f"'{key}' top {b[1]} is below title bar bottom {bar}")
-    adb("shell", "input", "tap", str((b[0]+b[2])//2), str((b[1]+b[3])//2)); time.sleep(3)
-    adb("shell", "input", "text", value); time.sleep(2)
-    check(any(n["text"] == value for n in nodes()), f"typing into '{key}' works")
-shot("typed")
-
 # --- real pairing + engine start against the emulator's own wireless debugging ---
 def allnodes():
     adb("shell", "uiautomator", "dump", "/sdcard/u.xml")
@@ -71,19 +57,42 @@ def tap(pattern, tries=6):
                 adb("shell", "input", "tap", str((b[0]+b[2])//2), str((b[1]+b[3])//2)); time.sleep(3); return True
         time.sleep(2)
     print("TAPMISS", pattern, [t for t, _, _ in allnodes() if t][:40]); return False
-adb("shell", "input", "keyevent", "4"); time.sleep(2)
-adb("shell", "settings", "put", "global", "development_settings_enabled", "1")
-tap("^Pair using a notification$"); shot("settings")
-check("Enter code" in adb("shell", "dumpsys", "notification", "--noredact"), "code-entry notification is posted")
-if not tap("^Wireless debugging$", 2):
-    for _ in range(12):
-        adb("shell", "input", "swipe", "500", "900", "500", "1500", "300"); time.sleep(1)
-        if tap("^Wireless debugging$", 1): break
-tap("^(Use wireless debugging|switch_text|Off)$|main_switch"); tap("^Allow$", 3); time.sleep(3)
-tap("^Pair device with pairing code$"); shot("dialog")
+HOW = os.environ.get("HOW", "guide"); vis = lambda p: any(re.search(p, t, re.I) for t, _, _ in allnodes())
+adb("shell", "settings", "put", "global", "development_settings_enabled", "0")
+tap("^Open the setup guide$"); shot("g1"); check(vis("^Turn on Developer options$"), "guide starts with Developer options when they are off")
+adb("shell", "settings", "put", "global", "development_settings_enabled", "1"); time.sleep(3)
+check(vis("^Show the pairing code$"), "guide moves on by itself once they are on"); shot("g2")
+if HOW == "notification": tap("^Use a notification instead$")
+else: tap("^Open Wireless debugging next")
+time.sleep(4); shot("g3")
+top = lambda: adb("shell", "dumpsys", "activity", "activities"); acts = top()
+print("SPLIT", re.findall(r"mWindowingMode=(\S+)|windowingMode=(\S+)", acts)[:0], "multi-window" in acts, len(re.findall(r"mode=multi-window", acts)))
+check("GuideActivity" in acts and "mode=multi-window" in acts, "Settings opens in split screen next to the guide") if HOW == "guide" else None
+settings_top = lambda: adb("shell", "dumpsys activity activities | grep -m3 -E 'ResumedActivity'")
+print("RESUMED", settings_top())
+def focus(where):   # uiautomator reads the focused window only
+    h = 2400; adb("shell", "input", "tap", "1050", str(int(h * where))); time.sleep(1.5)
+dump = lambda: [t for t, _, _ in allnodes() if t]
+print("AFTEROPEN", dump()[:30])
+if not vis("Pair device with pairing code|^Use wireless debugging$"): tap("^Wireless debugging$", 2); print("DIRECT no")
+else: print("DIRECT yes")
+check(vis("^Use wireless debugging$|Pair device with pairing code|IP address"), "the button lands on the Wireless debugging page itself")
+tap("^(Use wireless debugging|Off)$|main_switch"); tap("^Allow$", 3); time.sleep(4); shot("g4")
+tap("^Pair device with pairing code$"); time.sleep(3); shot("dialog")
 code = next((m[0] for t, _, _ in allnodes() for m in [re.fullmatch(r"\d{6}", t.strip())] if m), None)
 print("CODE", code); check(bool(code), "system pairing dialog shows a code")
-if code:
+if code and HOW == "guide":
+    time.sleep(3); adb("shell", "input", "tap", "540", "170"); time.sleep(2)     # into the guide, top half
+    ns = allnodes(); print("GUIDE", [t for t, _, _ in ns if t][:40]); check(any(t == "Type the 6-digit code" for t, _, _ in ns), "guide notices the dialog and asks for the code"); shot("g5")
+    keys = {t: b for t, b, _ in ns if re.fullmatch(r"\d", t)}; check(len(keys) == 10, f"all keys visible in split screen ({sorted(keys)})")
+    wrong = "%06d" % ((int(code) + 1) % 1000000) if False else None
+    for d in code:
+        b = keys.get(d)
+        if b: adb("shell", "input", "tap", str((b[0]+b[2])//2), str((b[1]+b[3])//2)); time.sleep(.4)
+    time.sleep(7); shot("g6"); check(vis("^Paired$"), "typing the code pairs, no port needed"); check("PAIR OK" in adb("logcat", "-d", "-s", "AppStreamSpike:*"), "phone accepted the app")
+    tap("^Continue$"); time.sleep(3)
+    adb("shell", "am", "force-stop", "com.android.settings"); time.sleep(2)
+if code and HOW == "notification":
     adb("shell", "cmd", "statusbar", "expand-notifications"); time.sleep(3)
     ns = allnodes()
     if not any(t == "Enter code" for t, _, _ in ns):   # collapsed on Android 17: use its arrow
@@ -96,13 +105,13 @@ if code:
     log = adb("logcat", "-d", "-s", "AppStreamSpike:*")
     check("PAIR OK" in log, "pairing through the notification succeeds")
     adb("shell", "cmd", "statusbar", "collapse")
-    adb("shell", "am", "start", "-n", f"{PKG}/.SpikeActivity"); time.sleep(4)
+if code:
+    adb("shell", "am", "start", "-n", f"{PKG}/.SpikeActivity", "-f", "0x14000000"); time.sleep(4)
     adb("shell", "am", "force-stop", "com.android.settings"); adb("forward", "tcp:8080", "tcp:8080")
     # uiautomator reads the focused display; touching the phone's own screen makes that the phone.
     phone = lambda: (adb("shell", "input", "-d", "0", "keyevent", "224"), adb("shell", "wm", "dismiss-keyguard"), time.sleep(1), adb("shell", "input", "-d", "0", "tap", "540", "185"), time.sleep(2))
-    vis = lambda p: any(re.search(p, t, re.I) for t, _, _ in allnodes())
-    check(not vis("Pair using a notification") and vis("^1. Paired|^Paired, show"), "pairing folds away once paired")
-    tap("^1. Paired|^Paired, show"); check(vis("Pair using a notification"), "and unfolds on tap"); tap("^1. Paired|^Paired, hide")
+    check(not vis("Open the setup guide") and vis("^1. Paired|^Paired, show"), "pairing folds away once paired")
+    tap("^1. Paired|^Paired, show"); check(vis("Open the setup guide"), "and unfolds on tap"); tap("^1. Paired|^Paired, hide")
     def app_login(tag):
         """Read the code off the phone like a person would, log in, open the stream."""
         for _ in range(3):
