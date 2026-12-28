@@ -67,10 +67,14 @@ print(f"SOUND started after {time.time() - t0:.1f} s"); print("SOUND1", b.execut
 b.execute_script("""window.peaks=[];var sp=audio.createChannelSplitter(2);speaker().connect(sp);window.an=[0,1].map(function(c){var a=audio.createAnalyser();a.fftSize=2048;sp.connect(a,c);return a});
 setInterval(function(){peaks.push(an.map(function(a){var f=new Float32Array(1024),t=new Float32Array(2048);a.getFloatFrequencyData(f);a.getFloatTimeDomainData(t);var m=0;for(var i=1;i<1024;i++)if(f[i]>f[m])m=i;var q=0;t.forEach(function(x){q+=x*x});return [m*48000/2048,Math.sqrt(q/2048)]}))},50)""")
 async def play():
-    for k in range(100): await conn[0].send(tone(k)); await asyncio.sleep(.0199)
+    # The phone captures against a real clock: exactly one packet per 20 ms on average, with some jitter.
+    import random; t0 = time.monotonic()
+    for k in range(150):
+        await asyncio.sleep(max(0, t0 + k * .02 + random.random() * .03 - time.monotonic())); await conn[0].send(tone(k))
 asyncio.run_coroutine_threadsafe(play(), loop).result(); pk = b.execute_script("return peaks")
-loud = [x for x in pk if x[0][1] > .2]; print("AUDIO", len(pk), len(loud), pk[len(pk)//2])
-check(len(loud) >= 25 and all(abs(x[0][0] - 1000) < 40 for x in loud), "tone plays at the right pitch without gaps"); check(all(x[1][1] < .01 for x in pk), "left and right stay separate")
+first = next((i for i, x in enumerate(pk) if x[0][1] > .3), 0); last = max([i for i, x in enumerate(pk) if x[0][1] > .3] or [0])
+gaps = sum(1 for x in pk[first:last + 1] if x[0][1] < .3); loud = [x for x in pk[first:last + 1] if x[0][1] >= .3]; print("GAPS", gaps, "of", last + 1 - first); print("AUDIO", len(pk), len(loud), pk[len(pk)//2])
+check(len(loud) >= 35 and gaps == 0 and all(abs(x[0][0] - 1000) < 40 for x in loud), "tone plays at the right pitch without gaps"); check(all(x[1][1] < .01 for x in pk), "left and right stay separate")
 b.find_element("id", "sound").click(); time.sleep(.3); check(b.find_element("id", "sound").text == "Sound: off", "sound can be turned off")
 W, H = map(int, size.split("x"))
 for s in ((1100, 700), (500, 900), (1600, 500)):
