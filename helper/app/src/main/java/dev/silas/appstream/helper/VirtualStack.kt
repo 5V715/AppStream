@@ -35,12 +35,13 @@ class VirtualStack(private val ctx: Context) {
 
     // ---- display creation ----
 
-    fun createDisplay(surface: Surface, width: Int, height: Int, dpi: Int, prefer: String = "legacy") {
+    fun createDisplay(surface: Surface, width: Int, height: Int, dpi: Int, prefer: String = "legacy",
+                      systemDecorations: Boolean = false) {
         w = width; h = height
         if (prefer == "legacy") {
             // scrcpy's proven path: an own-group trusted display + turning the phone screen off
             // (PowerControl) keeps rendering with the phone unattended.
-            createViaLegacy(surface, width, height, dpi)
+            createViaLegacy(surface, width, height, dpi, systemDecorations)
             usingVirtualDevice = false
             Log.i("  display via legacy own-group trusted display")
             displayId.let { Log.i("  (use --path=vd to try the VirtualDevice path instead)") }
@@ -161,19 +162,23 @@ class VirtualStack(private val ctx: Context) {
     // hidden DisplayManager flag bits (system enforces the permission, not the bits)
     private val FLAG_PUBLIC = 1 shl 0
     private val FLAG_OWN_CONTENT_ONLY = 1 shl 3
+    private val FLAG_SHOULD_SHOW_SYSTEM_DECORATIONS = 1 shl 9
     private val FLAG_TRUSTED = 1 shl 10
     private val FLAG_OWN_DISPLAY_GROUP = 1 shl 11
     private val FLAG_ALWAYS_UNLOCKED = 1 shl 12
     private val FLAG_OWN_FOCUS = 1 shl 14
 
-    private fun createViaLegacy(surface: Surface, width: Int, height: Int, dpi: Int) {
+    private fun createViaLegacy(surface: Surface, width: Int, height: Int, dpi: Int, systemDecorations: Boolean) {
         // DisplayManager built on a shell-package FakeContext (or the owner-uid check fails).
         val fake = FakeContext(ctx)
         val ctor = DisplayManager::class.java.getDeclaredConstructor(Context::class.java)
         ctor.isAccessible = true
         val dm = ctor.newInstance(fake) as DisplayManager
-        val flags = FLAG_PUBLIC or FLAG_OWN_CONTENT_ONLY or FLAG_TRUSTED or
+        var flags = FLAG_PUBLIC or FLAG_OWN_CONTENT_ONLY or FLAG_TRUSTED or
             FLAG_OWN_DISPLAY_GROUP or FLAG_ALWAYS_UNLOCKED or FLAG_OWN_FOCUS
+        // Desktop mode: show system decorations (nav/status bar) so the display can host a home
+        // launcher and be navigated like a secondary screen, not just one pinned app.
+        if (systemDecorations) flags = flags or FLAG_SHOULD_SHOW_SYSTEM_DECORATIONS
         legacyDisplay = dm.createVirtualDisplay("AppStream", width, height, dpi, surface, flags)
             ?: error("createVirtualDisplay returned null")
         displayId = legacyDisplay!!.display.displayId
@@ -220,6 +225,25 @@ class VirtualStack(private val ctx: Context) {
         val out = exec("am", "start", "--display", displayId.toString(),
             "-n", comp.flattenToShortString(), "--activity-single-top")
         if (out.contains("Error", ignoreCase = true)) error("am start failed: $out")
+    }
+
+    /** Desktop mode: put the device's home launcher on the display so any app can be opened. */
+    fun launchHome() {
+        val home = android.content.Intent(android.content.Intent.ACTION_MAIN)
+            .addCategory(android.content.Intent.CATEGORY_HOME)
+        val ri = pm.resolveActivity(home, 0)
+        val ai = ri?.activityInfo
+        if (ai != null) {
+            val comp = android.content.ComponentName(ai.packageName, ai.name)
+            val out = exec("am", "start", "--display", displayId.toString(),
+                "-n", comp.flattenToShortString())
+            Log.i("  launched home ${comp.flattenToShortString()} on display $displayId")
+            if (out.contains("Error", ignoreCase = true)) Log.e("  home launch warning: ${out.trim()}")
+        } else {
+            exec("am", "start", "--display", displayId.toString(),
+                "-a", "android.intent.action.MAIN", "-c", "android.intent.category.HOME")
+            Log.i("  launched HOME intent on display $displayId (no resolved launcher)")
+        }
     }
 
     private var downX = 0f; private var downY = 0f; private var moved = false

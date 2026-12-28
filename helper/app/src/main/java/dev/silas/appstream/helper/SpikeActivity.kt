@@ -1,10 +1,12 @@
 package dev.silas.appstream.helper
 
 import android.app.Activity
+import android.content.Context
 import android.os.Bundle
 import android.text.InputType
 import android.util.Log
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -14,12 +16,15 @@ import java.io.InputStreamReader
 
 /**
  * Path-B spike UI. Pairs with and connects to the phone's OWN adbd over wireless debugging, then
- * runs the engine (Main) as the shell uid — no PC. Proves whether loopback adb self-launch works
- * on this phone before building the real app UI around it.
+ * runs the engine (Main) as the shell uid — no PC. Pairing is one-time: once it succeeds the key
+ * is stored, so later you only tap "Connect & Run".
  *
  * Wireless debugging (Developer options → Wireless debugging) must be ON.
  *  - "Pair device with pairing code" shows ip:PAIR_PORT + a 6-digit code  → Pair
  *  - the main Wireless debugging screen shows ip:CONNECT_PORT             → Connect & Run
+ *
+ * The whole screen scrolls, so it stays usable in split screen (needed to keep the pairing dialog
+ * open while typing the code).
  */
 class SpikeActivity : Activity() {
     private lateinit var logView: TextView
@@ -34,41 +39,54 @@ class SpikeActivity : Activity() {
         }
     }
 
+    private fun logError(label: String, e: Throwable) {
+        val c = (e as? java.lang.reflect.InvocationTargetException)?.targetException ?: e
+        log("$label: ${c.javaClass.simpleName}: ${c.message}")
+        c.stackTrace.take(12).forEach { log("    at $it") }
+        c.cause?.let { log("  caused by ${it.javaClass.simpleName}: ${it.message}") }
+    }
+
     override fun onCreate(st: Bundle?) {
         super.onCreate(st)
-        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(24, 24, 24, 24) }
+        val prefs = getSharedPreferences("spike", Context.MODE_PRIVATE)
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(24, 24, 24, 24) }
 
         fun field(hint: String, value: String, number: Boolean = false) = EditText(this).apply {
             this.hint = hint; setText(value)
             if (number) inputType = InputType.TYPE_CLASS_NUMBER
         }
-        val host = field("adb host (phone IP, or 127.0.0.1)", "127.0.0.1")
-        val pairPort = field("pairing port", "", true)
+        val host = field("adb host (phone IP, or 127.0.0.1)", prefs.getString("host", "127.0.0.1")!!)
+        val pairPort = field("pairing port (from Pair-with-code dialog)", "", true)
         val pairCode = field("6-digit pairing code", "", true)
-        val connectPort = field("connect port", "", true)
-        val pkg = field("package to stream", "com.duolingo")
+        val connectPort = field("connect port (main Wireless-debug screen)", prefs.getString("cport", "")!!, true)
+        val pkg = field("package to stream (app mode)", prefs.getString("pkg", "com.duolingo")!!)
+        val desktop = CheckBox(this).apply {
+            text = "Full desktop (instead of a single app)"
+            isChecked = prefs.getBoolean("desktop", false)
+        }
 
-        val pairBtn = Button(this).apply { text = "1 · Pair" }
+        val pairBtn = Button(this).apply { text = "1 · Pair (one-time)" }
         val runBtn = Button(this).apply { text = "2 · Connect & Run engine" }
 
-        logView = TextView(this).apply { setTextIsSelectable(true); textSize = 12f }
-        scroll = ScrollView(this).apply { addView(logView) }
+        logView = TextView(this).apply { setTextIsSelectable(true); textSize = 12f; setPadding(0, 16, 0, 0) }
 
-        listOf(host, pairPort, pairCode, pairBtn, connectPort, pkg, runBtn).forEach { root.addView(it) }
-        root.addView(scroll, LinearLayout.LayoutParams(-1, -1))
-        setContentView(root)
+        listOf<android.view.View>(host, pairPort, pairCode, pairBtn, connectPort, pkg, desktop, runBtn, logView)
+            .forEach { col.addView(it) }
+        scroll = ScrollView(this).apply { addView(col) }
+        setContentView(scroll)
 
         pairBtn.setOnClickListener {
             val h = host.text.toString().trim()
             val p = pairPort.text.toString().trim().toIntOrNull()
             val c = pairCode.text.toString().trim()
             if (p == null || c.length != 6) { log("need a pairing port and a 6-digit code"); return@setOnClickListener }
+            prefs.edit().putString("host", h).apply()
             Thread {
                 try {
                     log("pairing with $h:$p …")
                     val ok = AdbManager.get(this).pair(h, p, c)
-                    log(if (ok) "PAIR OK" else "PAIR returned false")
-                } catch (e: Throwable) { log("PAIR FAILED: ${e.javaClass.simpleName}: ${e.message}") }
+                    log(if (ok) "PAIR OK — you won't need to pair again" else "PAIR returned false")
+                } catch (e: Throwable) { logError("PAIR FAILED", e) }
             }.start()
         }
 
@@ -76,12 +94,15 @@ class SpikeActivity : Activity() {
             val h = host.text.toString().trim()
             val p = connectPort.text.toString().trim().toIntOrNull()
             val target = pkg.text.toString().trim()
+            val isDesktop = desktop.isChecked
             if (p == null) { log("need a connect port"); return@setOnClickListener }
-            Thread { connectAndRun(h, p, target) }.start()
+            prefs.edit().putString("host", h).putString("cport", p.toString())
+                .putString("pkg", target).putBoolean("desktop", isDesktop).apply()
+            Thread { connectAndRun(h, p, target, isDesktop) }.start()
         }
     }
 
-    private fun connectAndRun(h: String, p: Int, target: String) {
+    private fun connectAndRun(h: String, p: Int, target: String, isDesktop: Boolean) {
         try {
             val mgr = AdbManager.get(this)
             log("connecting to $h:$p …")
@@ -89,9 +110,11 @@ class SpikeActivity : Activity() {
             log(if (ok) "CONNECT OK" else "CONNECT returned false")
 
             val apk = applicationInfo.sourceDir
+            val modeArgs = if (isDesktop) "--mode=desktop" else "--mode=app --pkg=$target"
             val cmd = "CLASSPATH=$apk app_process / dev.silas.appstream.helper.Main " +
-                "--pkg=$target --w=1080 --h=1920 --dpi=320 --port=8080"
-            log("running engine as shell: $cmd")
+                "$modeArgs --w=1080 --h=1920 --dpi=320 --port=8080"
+            log("running engine as shell:")
+            log(cmd)
             val stream = mgr.openStream("shell:$cmd")
             val reader = BufferedReader(InputStreamReader(stream.openInputStream()))
             while (true) {
@@ -100,7 +123,7 @@ class SpikeActivity : Activity() {
             }
             log("engine stream ended")
         } catch (e: Throwable) {
-            log("RUN FAILED: ${e.javaClass.simpleName}: ${e.message}")
+            logError("RUN FAILED", e)
         }
     }
 }

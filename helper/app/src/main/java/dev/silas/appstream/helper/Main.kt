@@ -26,6 +26,8 @@ object Main {
         val fps = (a["fps"] ?: "30").toInt()
         val path = a["path"] ?: "legacy"            // "legacy" (scrcpy-style) or "vd"
         val screenOff = (a["screenoff"] ?: "1") != "0"
+        val mode = a["mode"] ?: "app"               // "app" (one pinned app) or "desktop"
+        val desktop = mode == "desktop"
 
         Log.i("AppStream helper build ${BuildConfig.BUILD_TAG} starting: pkg=$pkg ${w}x$h@$dpi port=$port")
 
@@ -34,7 +36,7 @@ object Main {
         val stack = VirtualStack(ctx)
 
         val encoder = step("2 create H.264 encoder") { Encoder(w, h, bitRate, fps) } ?: return
-        if (step("3 create virtual display") { stack.createDisplay(encoder.inputSurface, w, h, dpi, path) } == null) return
+        if (step("3 create virtual display") { stack.createDisplay(encoder.inputSurface, w, h, dpi, path, desktop) } == null) return
         Log.i("  display id ${stack.displayId}")
 
         val ws = WsServer(
@@ -45,7 +47,9 @@ object Main {
         )
         step("4 start encoder") { encoder.start { key, pts, bytes -> ws.broadcastFrame(key, pts, bytes) } } ?: return
         step("5 start web server") { ws.startSafely() } ?: return
-        if (step("6 launch $pkg on display") { stack.launch(pkg) } == null) return
+        val launched = if (desktop) step("6 launch desktop (home) on display") { stack.launchHome() }
+                       else step("6 launch $pkg on display") { stack.launch(pkg) }
+        if (launched == null) return
 
         // Hold a wake lock so the device doesn't doze — a virtual display stops rendering
         // while the device is dozing (Android 17 behavior), which turns the stream black.
@@ -81,7 +85,8 @@ object Main {
                 val topOnDisplay = stack.topActivityOnDisplay()
                 Log.i("  [watchdog] frames/2s=$delta  top-on-display=$topOnDisplay")
                 // If frames still flow but the target app is no longer on our display, re-pin it.
-                if (delta > 0 && topOnDisplay != null && !topOnDisplay.contains(pkg)) {
+                // Desktop mode has no single target, so never re-pin there.
+                if (!desktop && delta > 0 && topOnDisplay != null && !topOnDisplay.contains(pkg)) {
                     blankStreak++
                     if (blankStreak >= 2) {
                         Log.i("  [watchdog] $pkg left the display — relaunching")
