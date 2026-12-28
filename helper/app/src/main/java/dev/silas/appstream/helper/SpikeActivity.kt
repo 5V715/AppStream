@@ -58,7 +58,7 @@ class SpikeActivity : Activity() {
         val host = field("adb host (phone IP, or 127.0.0.1)", prefs.getString("host", "127.0.0.1")!!)
         val pairPort = field("pairing port (from Pair-with-code dialog)", "", true)
         val pairCode = field("6-digit pairing code", "", true)
-        val connectPort = field("connect port (main Wireless-debug screen)", prefs.getString("cport", "")!!, true)
+        val connectPort = field("connect port (optional — auto-detected)", prefs.getString("cport", "")!!, true)
         val pkg = field("package to stream (app mode)", prefs.getString("pkg", "com.duolingo")!!)
         val desktop = CheckBox(this).apply {
             text = "Full desktop (instead of a single app)"
@@ -99,22 +99,32 @@ class SpikeActivity : Activity() {
 
         runBtn.setOnClickListener {
             val h = host.text.toString().trim()
-            val p = connectPort.text.toString().trim().toIntOrNull()
+            val p = connectPort.text.toString().trim().toIntOrNull()   // optional
             val target = pkg.text.toString().trim()
             val isDesktop = desktop.isChecked
-            if (p == null) { log("need a connect port"); return@setOnClickListener }
-            prefs.edit().putString("host", h).putString("cport", p.toString())
+            prefs.edit().putString("host", h).putString("cport", (p?.toString() ?: ""))
                 .putString("pkg", target).putBoolean("desktop", isDesktop).apply()
             Thread { connectAndRun(h, p, target, isDesktop) }.start()
         }
     }
 
-    private fun connectAndRun(h: String, p: Int, target: String, isDesktop: Boolean) {
+    private fun connectAndRun(h: String, p: Int?, target: String, isDesktop: Boolean) {
         try {
             val mgr = AdbManager.get(this)
-            log("connecting to $h:$p …")
-            val ok = mgr.connect(h, p)
-            log(if (ok) "CONNECT OK" else "CONNECT returned false")
+            // Find adbd over mDNS so no port needs typing; fall back to a manual host:port if given.
+            var ok = false
+            try {
+                log("finding adbd via mDNS … (Wireless debugging must be ON)")
+                ok = mgr.autoConnect(this, 20_000)
+                log("autoConnect -> $ok")
+            } catch (e: Throwable) { logError("autoConnect failed", e) }
+            if (!ok && p != null) {
+                log("falling back to $h:$p …")
+                ok = mgr.connect(h, p)
+                log("connect -> $ok")
+            }
+            if (!ok) { log("could not connect — enable Wireless debugging, or type the connect port and retry"); return }
+            log("CONNECT OK")
 
             val apk = applicationInfo.sourceDir
             // Desktop = landscape, desktop-shaped canvas (not phone portrait); app = phone portrait.
