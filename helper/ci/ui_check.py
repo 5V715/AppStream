@@ -92,7 +92,7 @@ if code:
     adb("shell", "am", "start", "-n", f"{PKG}/.SpikeActivity"); time.sleep(4)
     adb("shell", "am", "force-stop", "com.android.settings"); adb("forward", "tcp:8080", "tcp:8080")
     # uiautomator reads the focused display; touching the phone's own screen makes that the phone.
-    phone = lambda: (adb("shell", "input", "-d", "0", "tap", "540", "185"), time.sleep(2))
+    phone = lambda: (adb("shell", "input", "-d", "0", "keyevent", "224"), adb("shell", "wm", "dismiss-keyguard"), time.sleep(1), adb("shell", "input", "-d", "0", "tap", "540", "185"), time.sleep(2))
     vis = lambda p: any(re.search(p, t, re.I) for t, _, _ in allnodes())
     check(not vis("Pair using a notification") and vis("^1. Paired|^Paired, show"), "pairing folds away once paired")
     tap("^1. Paired|^Paired, show"); check(vis("Pair using a notification"), "and unfolds on tap"); tap("^1. Paired|^Paired, hide")
@@ -107,13 +107,13 @@ if code:
             else: print("LOGIN", tag, "no code on screen", [t for t, _, _ in allnodes()][:25])
             time.sleep(20)
         return False
+    panel_ = lambda: (re.findall(r"powerMode=(\w+)", adb("shell", "dumpsys", "SurfaceFlinger")) or ["?"])[0]
     # single app, chosen in the picker
     tap("^(App: .*|Choose an app)$"); shot("picker"); check(vis("^Calendar$|^Camera$|^Chrome$"), "picker lists installed apps")
     adb("shell", "input", "text", "Setti"); time.sleep(2); tap("^Settings$"); check(vis("^App: Settings$"), "picked app is selected")
     tap("^Start streaming$"); time.sleep(12); shot("code")
     ck = app_login("app"); check(bool(ck), "the code shown in the app logs the browser in and shows a picture"); time.sleep(6)
     if ck:
-        check("isKeyguardShowing=true" in adb("shell", "dumpsys", "activity", "activities") + adb("shell", "dumpsys", "window"), "single app: phone is locked")
         ws = stream(ck); time.sleep(3); n = 0; ws.settimeout(1)
         def drain():
             c = 0; end = time.time() + 4
@@ -125,6 +125,7 @@ if code:
         for m in ("0,0.5,0.8", "2,0.5,0.3", "1,0.5,0.3"): ws.send(m)
         n = drain(); ws.close(); check(n > 5, f"single app: scrolling still works with the phone locked ({n} new frames)"); picture(ck, "locked_app")
     check("com.android.settings" in adb("shell", "grep watchdog /data/local/tmp/appstream.log | tail -1"), "the picked app is the one streamed")
+    if panel_() != "On": adb("shell", "input", "keyevent", "26"); time.sleep(3)
     print("APPMODE", "keyguard", re.findall(r"isKeyguardShowing=(\w+)", adb("shell", "dumpsys", "activity", "activities"))[:1])
     adb("shell", "input", "keyevent", "224"); adb("shell", "wm", "dismiss-keyguard"); time.sleep(3)
     adb("shell", "am", "start", "-n", f"{PKG}/.SpikeActivity"); time.sleep(4)

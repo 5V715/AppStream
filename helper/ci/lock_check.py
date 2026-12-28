@@ -12,8 +12,8 @@ panel = lambda: (re.findall(r"powerMode=(\w+)", sh("dumpsys SurfaceFlinger")) or
 locked = lambda: "isKeyguardShowing=true" in sh("dumpsys activity activities") + sh("dumpsys window")
 def unlock():
     sh("input keyevent 224"); time.sleep(1); sh("wm dismiss-keyguard"); time.sleep(2); sh("input -d 0 text 1234"); sh("input -d 0 keyevent 66"); time.sleep(3)
-def start():
-    p = subprocess.Popen(["adb", "shell", f"APPSTREAM_SECRET={SECRET} CLASSPATH={apk} app_process / dev.silas.appstream.helper.Main --mode=desktop --w=1280 --h=720 --dpi=160"], stdout=open("e.log", "w"), stderr=subprocess.STDOUT); time.sleep(9); return p
+def start(mode="--mode=desktop --w=1280 --h=720 --dpi=160"):
+    p = subprocess.Popen(["adb", "shell", f"APPSTREAM_SECRET={SECRET} CLASSPATH={apk} app_process / dev.silas.appstream.helper.Main {mode}"], stdout=open("e.log", "w"), stderr=subprocess.STDOUT); time.sleep(9); return p
 def stop(p):
     sh("pkill -f 'helper.[M]ain'"); time.sleep(2); p.kill(); print(sh(f"CLASSPATH={apk} app_process / dev.silas.appstream.helper.PanelOn")); time.sleep(2)
 unlock(); check(not locked(), "phone starts unlocked"); p = start()
@@ -65,22 +65,29 @@ sh("input keyevent 224"); time.sleep(3); check(panel() == "On", "waking the phon
 unlock(); check(panel() == "On" and not locked(), "phone can be unlocked during a stream")
 sh("input keyevent 223"); time.sleep(3); stop(p); check(panel() == "Off", "a sleeping phone stays dark after stopping")
 unlock(); check(panel() == "On", "and wakes normally")
-# --- experiment: can the desktop live with a really locked phone? ---
-if True:
-    unlock(); open("e.log", "w").close(); p = start(); ck = login(codes())[1]
-    if not ck: next_minute(); ck = login(codes())[1]
-    picture(ck, "x_unlocked"); d = re.search(r"display id (\d+)", open("e.log").read())[1]
-    def note(t):
-        dd = sh("dumpsys display"); print("EXP", t, "locked", locked(), "wake", re.findall(r"mWakefulness=(\w+)", sh("dumpsys power"))[:1], "power", re.findall(r"powerMode=(\w+)", sh("dumpsys SurfaceFlinger")), "states", re.findall(r"mScreenState=(\w+)", dd))
-        try: picture(ck, "x_" + t)
-        except Exception as e: print("EXP", t, repr(e))
-    print("EXP groups", re.findall(r"(?:PowerGroup|powerGroup|mGroupId|groupId).{0,90}", sh("dumpsys power"))[:12])
-    sh("input keyevent 223"); time.sleep(4); note("sleep")
-    sh(f"input -d {d} keyevent 224"); time.sleep(4); note("sleep_wakeD")
-    sh(f"am start -W --display {d} -n com.android.settings/.Settings"); time.sleep(4); note("sleep_app")
-    sh(f"input -d {d} keyevent 3"); time.sleep(3); note("sleep_home")
-    unlock(); print("EXP cmds", sh("cmd power help | head -30")[:1500])
-    sh(f"cmd power sleep 0" ); sh("input -d 0 keyevent 223"); time.sleep(4); note("sleep_d0")
-    stop(p)
+# --- single app with the phone properly locked, lying on the desk ---
+unlock(); print("LINES", [l for l in open("e.log").read().splitlines() if "power" in l or "lock" in l][-6:])
+p = start("--mode=app --pkg=com.android.settings --w=1080 --h=1920 --dpi=320"); next_minute(); ck = login(codes())[1]
+picture(ck, "app_first"); time.sleep(4); check(locked(), "single app: phone is really locked"); check(panel() == "Off", "single app: phone is dark")
+def alive(tag):
+    ws = stream(ck, timeout=1)
+    def drain(sec):
+        c = 0; end = time.time() + sec
+        while time.time() < end:
+            try: ws.recv(); c += 1
+            except websocket.WebSocketTimeoutException: pass
+        return c
+    drain(3); n = 0
+    for a, b in ((.8, .3), (.3, .8)):
+        for m in (f"0,0.5,{a}", f"2,0.5,{b}", f"1,0.5,{b}"): ws.send(m)
+        n += drain(3)
+    ws.close(); check(n > 5, f"single app: scrolling works {tag} ({n} frames)")
+alive("while locked"); time.sleep(45); check(locked() and panel() == "Off", "single app: still locked and dark a minute later"); alive("a minute later"); picture(ck, "app_locked")
+sh("input keyevent 26"); time.sleep(3); a = panel(); print("POWER1", a, locked()); alive("after pressing power")
+if a == "On":   # shared power state (Android 17): the button toggles the screen
+    check(locked(), "power shows the lock screen"); sh("input keyevent 26"); time.sleep(3)
+    check(panel() == "Off" and locked(), "power again: dark and locked"); alive("after pressing power twice")
+sh("input keyevent 26"); time.sleep(3); unlock(); time.sleep(1); check(not locked() and panel() == "On", "phone can be unlocked and used"); alive("while the phone is in use")
+print("LINES", [l for l in open("e.log").read().splitlines() if "power" in l or "lock" in l or "Error" in l][-9:]); stop(p); check(panel() == "On", "screen is on after stopping")
 print("ELOG", [l for l in open("e.log").read().splitlines() if "panel" in l or "FAIL" in l])
 print("RESULT", "FAILED" if fails else "OK"); sys.exit(bool(fails))

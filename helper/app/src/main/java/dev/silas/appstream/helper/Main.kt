@@ -86,9 +86,8 @@ object Main {
                 viewer.await(2, TimeUnit.MINUTES)
                 if (keepUnlocked && stack.darkenPhoneScreen())
                     PowerControl.restorePanelOnWake(ctx.getSystemService(PowerManager::class.java))
-                else stack.sleepPhoneScreen()
+                else stack.lockPhone()
             }.apply { isDaemon = true }.start()
-            Runtime.getRuntime().addShutdownHook(Thread { stack.wakePhoneScreen() })
         }
 
         Log.i("ALL STEPS PASSED. Open one of these in a browser on the same network:")

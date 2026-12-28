@@ -249,18 +249,44 @@ class VirtualStack(private val ctx: Context) {
         exec("input", "-d", displayId.toString(), "keyevent", c.toString())
     }
 
-    /** Sleep the phone's own screen (SurfaceControl, else a SLEEP keyevent). The display-bound
-     *  wake lock keeps the virtual display's group rendering regardless. */
-    fun sleepPhoneScreen() {
-        try {
-            PowerControl.turnMainDisplayOff(); Log.i("  phone screen OFF (SurfaceControl)")
-        } catch (t: Throwable) {
-            try {
-                exec("input", "keyevent", "223"); Log.i("  phone screen OFF (SLEEP keyevent)")
-            } catch (e: Throwable) {
-                Log.e("  could not turn phone screen off: ${e.message} (pass --screenoff=0 to skip)")
-            }
-        }
+    private fun lockNow() {
+        // Sleeping alone locks only after the "lock after screen timeout" delay from the settings.
+        val wms = Class.forName("android.view.WindowManagerGlobal").getMethod("getWindowManagerService").invoke(null)!!
+        wms.javaClass.getMethod("lockNow", android.os.Bundle::class.java).invoke(wms, null)
+    }
+    private fun wake() = exec("input", "-d", displayId.toString(), "keyevent", "224")
+
+    /**
+     * Phone locked and dark, stream running. Where our display has its own power group, sleeping the
+     * phone is enough. Android 17 may keep both in one group; then the stream would sleep too, so the
+     * phone stays awake behind its lock screen with only the panel switched off.
+     */
+    fun lockPhone() {
+        try { lockNow() } catch (t: Throwable) { Log.e("  lockNow failed: ${(t as? java.lang.reflect.InvocationTargetException)?.targetException ?: t}") }
+        exec("input", "keyevent", "223")
+        Thread.sleep(1500)
+        if (legacyDisplay?.display?.state == android.view.Display.STATE_ON) { Log.i("  phone locked and asleep"); return }
+        acquireDisplayWakeLock(0)
+        wake(); PowerControl.panelPower(false)
+        Log.i("  phone locked, panel off (stream shares its power state)")
+        Thread {
+            val pm = ctx.getSystemService(android.os.PowerManager::class.java)
+            val km = ctx.getSystemService(android.app.KeyguardManager::class.java)
+            var dark = true; var idleSince = 0L
+            while (true) try {
+                Thread.sleep(200)
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (!PowerControl.phoneAwake(pm)) {
+                    // The power button was pressed: it toggles the phone's screen, not the stream.
+                    lockNow(); wake()
+                    dark = !dark; PowerControl.panelPower(!dark); idleSince = now
+                    Log.i("  power button: phone screen ${if (dark) "off" else "on"}")
+                } else if (!dark) {
+                    if (!km.isKeyguardLocked) idleSince = now
+                    else if (now - idleSince > 30_000) { dark = true; PowerControl.panelPower(false); Log.i("  lock screen idle: panel off") }
+                }
+            } catch (t: Throwable) { Log.e("  power watch: $t"); Thread.sleep(2000) }
+        }.apply { isDaemon = true }.start()
     }
 
     /** Otherwise the screen timeout would lock the phone, and the desktop with it. */
@@ -271,11 +297,6 @@ class VirtualStack(private val ctx: Context) {
         PowerControl.panelPower(false).also { Log.i("  phone panel OFF, phone stays unlocked: $it") }
     } catch (t: Throwable) {
         Log.e("  panel off failed: ${(t as? java.lang.reflect.InvocationTargetException)?.targetException ?: t}"); false
-    }
-
-    fun wakePhoneScreen() {
-        try { PowerControl.turnMainDisplayOn() }
-        catch (_: Throwable) { try { exec("input", "keyevent", "224") } catch (_: Throwable) {} }
     }
 
     fun topActivityOnDisplay(): String? {
