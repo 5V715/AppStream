@@ -110,7 +110,7 @@ class VirtualStack(private val ctx: Context) {
         acquireDisplayWakeLock(displayId)
     }
 
-    private var displayWakeLock: android.os.IBinder? = null
+    private val displayWakeLocks = ArrayList<android.os.IBinder>()   // released if garbage collected
 
     private fun acquireDisplayWakeLock(displayId: Int) {
         try {
@@ -133,7 +133,7 @@ class VirtualStack(private val ctx: Context) {
                 }
             }
             m.invoke(ipm, *args)
-            displayWakeLock = lock
+            displayWakeLocks.add(lock)
             Log.i("  acquired SCREEN_BRIGHT wake lock on display $displayId")
         } catch (t: Throwable) {
             Log.e("  display wake lock failed: ${t.message}")
@@ -261,6 +261,14 @@ class VirtualStack(private val ctx: Context) {
                 Log.e("  could not turn phone screen off: ${e.message} (pass --screenoff=0 to skip)")
             }
         }
+    }
+
+    /** Dark panel, but the phone stays awake and unlocked. False if this phone can't do it. */
+    fun darkenPhoneScreen(): Boolean = try {
+        acquireDisplayWakeLock(0)          // otherwise the screen timeout would lock the phone
+        PowerControl.panelPower(false).also { Log.i("  phone panel OFF, phone stays unlocked: $it") }
+    } catch (t: Throwable) {
+        Log.e("  panel off failed: ${(t as? java.lang.reflect.InvocationTargetException)?.targetException ?: t}"); false
     }
 
     fun wakePhoneScreen() {

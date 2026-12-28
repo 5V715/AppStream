@@ -15,6 +15,15 @@ object PowerControl {
     private const val POWER_MODE_OFF = 0
     private const val POWER_MODE_NORMAL = 2
 
+    /** Android 15+: switches only the panel; power state and keyguard are untouched. */
+    fun panelPower(on: Boolean): Boolean {
+        val dmg = Class.forName("android.hardware.display.DisplayManagerGlobal")
+        val m = dmg.methods.first { it.name == "requestDisplayPower" && it.parameterTypes.size == 2 }
+        // The second parameter was a boolean first and a Display.STATE_* int later.
+        val state: Any = if (m.parameterTypes[1] == Boolean::class.javaPrimitiveType) on else if (on) 2 else 1
+        return m.invoke(dmg.getMethod("getInstance").invoke(null), 0, state) as? Boolean ?: true
+    }
+
     fun turnMainDisplayOff() = setMode(POWER_MODE_OFF)
     fun turnMainDisplayOn() = setMode(POWER_MODE_NORMAL)
 
@@ -43,5 +52,12 @@ object PowerControl {
         } catch (_: Throwable) {
             null
         }
+    }
+}
+
+/** Run on its own after the engine ends (however it ended), so the phone is never left dark. */
+object PanelOn {
+    @JvmStatic fun main(args: Array<String>) {
+        try { PowerControl.panelPower(true) } catch (t: Throwable) { Log.e("panel on failed: $t") }
     }
 }

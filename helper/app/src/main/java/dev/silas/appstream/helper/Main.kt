@@ -65,7 +65,9 @@ object Main {
         // display powered off rather than left to doze/lock, the own-group virtual display keeps
         // rendering and the app stays resumed — so the stream survives with the phone unattended.
         if (screenOff) {
-            stack.sleepPhoneScreen()
+            // The desktop launcher and taskbar disappear while the phone is locked; single apps don't care.
+            val keepUnlocked = (a["screenoff"] ?: if (desktop) "panel" else "sleep") == "panel"
+            if (!keepUnlocked || !stack.darkenPhoneScreen()) stack.sleepPhoneScreen()
             Runtime.getRuntime().addShutdownHook(Thread { stack.wakePhoneScreen() })
         }
 
