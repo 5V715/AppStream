@@ -1,0 +1,27 @@
+"""Shared by the checks: log in like a browser does and look at the stream."""
+import base64, glob, hashlib, hmac, http.client, struct, subprocess, time, websocket
+SECRET = "0123456789abcdef" * 2
+def codes(secret=SECRET):
+    c = int(time.time() * 1000) // 60000
+    f = lambda n: "%06d" % (struct.unpack(">Q", hmac.new(secret.encode(), struct.pack(">q", n), hashlib.sha256).digest()[:8])[0] % 1000000)
+    return f(c)
+def http_(method, path, body=None, cookie=None):
+    h = http.client.HTTPConnection("127.0.0.1", 8080, timeout=10); hd = {}
+    if body is not None: hd["Content-Type"] = "application/x-www-form-urlencoded"
+    if cookie: hd["Cookie"] = cookie
+    h.request(method, path, body, hd); r = h.getresponse(); t = r.read().decode(errors="replace")
+    return r.status, (r.getheader("Set-Cookie") or "").split(";")[0], t
+def login(code):
+    return http_("POST", "/login", "code=" + code)
+def stream(cookie, timeout=2, origin="http://127.0.0.1:8080"):
+    return websocket.create_connection("ws://127.0.0.1:8080/stream", timeout=timeout, cookie=cookie, origin=origin)
+def picture(cookie, name, poke=False):
+    data = b""; ws = stream(cookie); end = time.time() + 5
+    while time.time() < end:
+        try: data += ws.recv()[9:]
+        except websocket.WebSocketTimeoutException: pass
+    ws.close(); open("f.h264", "wb").write(data)
+    subprocess.run("rm -f f_*.jpg; ffmpeg -v error -y -i f.h264 -vf scale=640:-1 -q:v 7 f_%04d.jpg", shell=True)
+    fs = sorted(glob.glob("f_*.jpg")); print("FRAMES", name, len(fs))
+    if fs: print(f"SHOT {name} " + base64.b64encode(open(fs[-1], "rb").read()).decode())
+    return len(fs)

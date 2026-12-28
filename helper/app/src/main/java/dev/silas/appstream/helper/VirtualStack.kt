@@ -263,9 +263,11 @@ class VirtualStack(private val ctx: Context) {
         }
     }
 
+    /** Otherwise the screen timeout would lock the phone, and the desktop with it. */
+    fun keepPhoneAwake() = acquireDisplayWakeLock(0)
+
     /** Dark panel, but the phone stays awake and unlocked. False if this phone can't do it. */
     fun darkenPhoneScreen(): Boolean = try {
-        acquireDisplayWakeLock(0)          // otherwise the screen timeout would lock the phone
         PowerControl.panelPower(false).also { Log.i("  phone panel OFF, phone stays unlocked: $it") }
     } catch (t: Throwable) {
         Log.e("  panel off failed: ${(t as? java.lang.reflect.InvocationTargetException)?.targetException ?: t}"); false

@@ -3,13 +3,48 @@ package dev.silas.appstream.helper
 /**
  * Browser client. Uses MSE via jMuxer rather than WebCodecs: MSE works in a plain
  * (non-secure) http context and decodes H.264 reliably in both Firefox and Chrome, so the
- * page works at http://<phone-ip>:<port> with no HTTPS or adb-forward. jMuxer is loaded from
- * a CDN (the viewing browser needs internet; can be inlined later for offline use).
+ * page works at http://<phone-ip>:<port> with no HTTPS. jMuxer (MIT) is bundled, so no outside
+ * script runs in a page that controls the phone, and the viewer needs no internet.
  *
  * Deliberately uses no '$' so it stays a plain Kotlin raw string. In AppStream proper this is
  * replaced by the vm-droid server's UI + OTP.
  */
 object BrowserPage {
+    /** [message] is always one of our own fixed texts, never user input. */
+    fun login(message: String) = LOGIN.replace("%MESSAGE%", message)
+
+    private val LOGIN = """
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>AppStream login</title>
+<style>
+  html,body{height:100%;margin:0;background:#111;color:#ddd;font:16px system-ui}
+  body{display:grid;place-items:center}
+  form{display:grid;gap:14px;width:min(300px,86vw)}
+  h1{font-size:22px;margin:0}
+  p{margin:0;color:#aaa;line-height:1.4}
+  #msg{color:#fb7185}
+  #msg:empty{display:none}
+  input{font:600 28px ui-monospace,monospace;letter-spacing:.25em;text-align:center;padding:10px;border-radius:10px;border:1px solid #444;background:#1b1b1b;color:#fff}
+  button{font:600 16px system-ui;padding:12px;border:0;border-radius:10px;background:#0ea5e9;color:#04121b;cursor:pointer}
+  input:focus-visible,button:focus-visible{outline:3px solid #7dd3fc;outline-offset:2px}
+</style>
+</head>
+<body>
+<form method="post" action="/login">
+  <h1>AppStream</h1>
+  <p id="msg" role="alert">%MESSAGE%</p>
+  <label for="code"><p>Enter the 6-digit code shown in AppStream on your phone.</p></label>
+  <input id="code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="7" required autofocus />
+  <button>Log in</button>
+</form>
+</body>
+</html>
+""".trimIndent()
+
     val HTML = """
 <!DOCTYPE html>
 <html lang="en">
@@ -19,11 +54,13 @@ object BrowserPage {
 <title>AppStream</title>
 <style>
   html,body{margin:0;background:#111;color:#ddd;font:14px system-ui}
-  #bar{padding:8px 12px;background:#1b1b1b;display:flex;gap:16px;align-items:center}
-  video{display:block;max-width:100vw;height:auto;background:#000;margin:0 auto;touch-action:none}
+  #bar{padding:4px 12px;background:#1b1b1b;white-space:nowrap;overflow:hidden;display:flex;gap:16px;align-items:center}
+  body{height:100vh;height:100dvh;display:flex;flex-direction:column;overflow:hidden}
+  #stage{flex:1;min-height:0;display:grid;place-items:center;overflow:hidden}
+  video{display:block;background:#000;touch-action:none;outline:none}
   b{color:#6cf}
 </style>
-<script src="https://cdn.jsdelivr.net/npm/jmuxer@2.0.5/dist/jmuxer.min.js"></script>
+<script src="/jmuxer.js"></script>
 </head>
 <body>
 <div id="bar">
@@ -32,11 +69,22 @@ object BrowserPage {
   <span id="state">connecting...</span>
   <span id="kb" style="color:#888">keyboard: click the video, then type</span>
 </div>
-<video id="v" autoplay muted playsinline tabindex="0"></video>
+<div id="stage"><video id="v" autoplay muted playsinline tabindex="0"></video></div>
 <script>
 var v = document.getElementById('v');
 var elFed = document.getElementById('fed'), elState = document.getElementById('state');
 var fed = 0, jmuxer = null, ws = null;
+
+// Largest size that fits the window completely. Sizing the element itself (rather than letterboxing
+// inside it) keeps click positions exact.
+var stage = document.getElementById('stage');
+function fit(){
+  var w = v.videoWidth || 16, h = v.videoHeight || 9;
+  var k = Math.min(stage.clientWidth / w, stage.clientHeight / h);
+  v.style.width = Math.floor(w * k) + 'px'; v.style.height = Math.floor(h * k) + 'px';
+}
+new ResizeObserver(fit).observe(stage);
+v.addEventListener('loadedmetadata', fit); v.addEventListener('resize', fit); fit();
 
 function initMuxer(){
   jmuxer = new JMuxer({
@@ -83,7 +131,12 @@ function connect(){
   ws = new WebSocket('ws://' + location.host + '/stream');
   ws.binaryType = 'arraybuffer';
   ws.onopen = function(){ elState.textContent = 'connected'; if (!jmuxer) initMuxer(); };
-  ws.onclose = function(){ elState.textContent = 'disconnected, retrying...'; setTimeout(connect, 1000); };
+  ws.onclose = function(){
+    elState.textContent = 'disconnected, retrying...';
+    fetch('/session', {cache: 'no-store'})
+      .then(function(r){ if (r.status === 401) location.reload(); else setTimeout(connect, 1000); })
+      .catch(function(){ setTimeout(connect, 1000); });
+  };
   ws.onmessage = function(ev){
     // header: [1 byte type][int64 pts]; payload = Annex-B H.264
     var payload = new Uint8Array(ev.data, 9);

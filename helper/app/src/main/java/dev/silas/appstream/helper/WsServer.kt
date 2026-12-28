@@ -3,10 +3,9 @@ package dev.silas.appstream.helper
 import fi.iki.elonen.NanoWSD
 import java.io.IOException
 import java.nio.ByteBuffer
-import java.util.Collections
 
 /**
- * Serves the browser client on GET "/" and streams H.264 over a WebSocket on "/stream".
+ * Serves the browser client and streams H.264 over a WebSocket on "/stream", both behind the login.
  *
  * Server -> client (binary): [1 byte type: 1=key,2=delta][int64 BE pts µs][Annex-B payload].
  * Client -> server (text):
@@ -16,64 +15,134 @@ import java.util.Collections
  */
 class WsServer(
     port: Int,
+    private val gate: LoginGate,
     private val onInput: (action: Int, xNorm: Float, yNorm: Float) -> Unit,
     private val onKey: (isText: Boolean, value: String) -> Unit,
     private val onClientConnect: () -> Unit,
 ) : NanoWSD(port) {
 
-    private val clients: MutableSet<FrameSocket> = Collections.synchronizedSet(mutableSetOf())
+    private val clients = HashSet<FrameSocket>()          // guarded by itself, like gop
+    private val gop = ArrayList<ByteArray>()              // latest keyframe and what followed it
+    private val jmuxer = WsServer::class.java.classLoader!!.getResourceAsStream("web/jmuxer.min.js")!!.readBytes()
 
     fun startSafely() {
-        // 0 = no read timeout: a viewer who only watches sends nothing, and the 5 s default cut them off.
-        try { start(0, false) } catch (e: IOException) { Log.e("ws start failed: ${e.message}") }
+        start(60_000, false)
+        // A viewer who only watches sends nothing; the browser's automatic pong keeps the socket alive.
+        Thread {
+            while (true) {
+                Thread.sleep(20_000)
+                synchronized(clients) { clients.toList() }.forEach { try { it.ping(ByteArray(1)) } catch (_: IOException) {} }
+            }
+        }.apply { isDaemon = true }.start()
     }
+
+    // ---- HTTP ----
+
+    private fun authorized(s: IHTTPSession) = gate.valid(s.cookies.read(COOKIE))
+
+    private fun reply(status: Response.IStatus, type: String, body: String): Response =
+        newFixedLengthResponse(status, type, body).apply {
+            addHeader("Cache-Control", "no-store")
+            addHeader("X-Frame-Options", "DENY")
+            addHeader("Referrer-Policy", "no-referrer")
+            addHeader("Content-Security-Policy",
+                "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; " +
+                    "connect-src 'self' ws:; media-src blob:; form-action 'self'; base-uri 'none'")
+        }
+
+    override fun serve(session: IHTTPSession): Response {
+        if (!isWebsocketRequested(session)) return serveHttp(session)
+        val sameOrigin = session.headers["origin"]?.substringAfter("://") == session.headers["host"]
+        if (session.uri != "/stream" || !sameOrigin || !authorized(session))
+            return reply(Response.Status.UNAUTHORIZED, "text/plain", "login required")
+        return super.serve(session)
+    }
+
+    override fun serveHttp(session: IHTTPSession): Response = when {
+        session.uri == "/login" && session.method == Method.POST -> login(session)
+        session.uri == "/session" ->
+            if (authorized(session)) reply(Response.Status.OK, "text/plain", "ok")
+            else reply(Response.Status.UNAUTHORIZED, "text/plain", "login required")
+        !authorized(session) -> reply(Response.Status.OK, "text/html; charset=utf-8", BrowserPage.login(""))
+        session.uri == "/jmuxer.js" ->
+            newFixedLengthResponse(Response.Status.OK, "text/javascript", jmuxer.inputStream(), jmuxer.size.toLong())
+        session.uri == "/" -> reply(Response.Status.OK, "text/html; charset=utf-8", BrowserPage.HTML)
+        else -> reply(Response.Status.NOT_FOUND, "text/plain", "not found")
+    }
+
+    private fun login(s: IHTTPSession): Response {
+        val length = s.headers["content-length"]?.toIntOrNull() ?: -1
+        if (length !in 0..200) return reply(Response.Status.BAD_REQUEST, "text/plain", "bad request")
+        s.parseBody(HashMap())
+        val code = s.parms["code"].orEmpty().filter { it.isDigit() }
+        fun again(status: Response.IStatus, msg: String) = reply(status, "text/html; charset=utf-8", BrowserPage.login(msg))
+        return when (val r = gate.login(code)) {
+            is LoginGate.Result.Ok -> {
+                Log.i("  browser logged in from ${s.remoteIpAddress}")
+                dropAll()      // one viewer at a time
+                reply(Response.Status.REDIRECT_SEE_OTHER, "text/plain", "").apply {
+                    addHeader("Location", "/")
+                    addHeader("Set-Cookie", "$COOKIE=${r.session}; Path=/; HttpOnly; SameSite=Strict")
+                }
+            }
+            LoginGate.Result.Wrong -> {
+                Log.i("  wrong login code from ${s.remoteIpAddress}")
+                again(Response.Status.UNAUTHORIZED, "That code didn't work. Each code works once and changes every minute.")
+            }
+            is LoginGate.Result.Wait -> again(Response.Status.UNAUTHORIZED, "Too many wrong codes. Try again in ${r.seconds} seconds.")
+        }
+    }
+
+    private fun dropAll() {
+        val old = synchronized(clients) { clients.toList().also { clients.clear() } }
+        old.forEach { try { it.close(WebSocketFrame.CloseCode.PolicyViolation, "logged in elsewhere", false) } catch (_: IOException) {} }
+    }
+
+    // ---- stream ----
 
     override fun openWebSocket(handshake: IHTTPSession): WebSocket = FrameSocket(handshake)
 
-    override fun serveHttp(session: IHTTPSession): Response =
-        newFixedLengthResponse(Response.Status.OK, "text/html", BrowserPage.HTML)
-
     fun broadcastFrame(key: Boolean, ptsUs: Long, payload: ByteArray) {
-        val msg = ByteBuffer.allocate(9 + payload.size)
-        msg.put(if (key) 1 else 2)
-        msg.putLong(ptsUs)
-        msg.put(payload)
-        val bytes = msg.array()
+        val bytes = ByteBuffer.allocate(9 + payload.size).put((if (key) 1 else 2).toByte()).putLong(ptsUs).put(payload).array()
         synchronized(clients) {
+            if (key) gop.clear()
+            if (key || gop.isNotEmpty()) gop.add(bytes)
+            if (gop.size > 600) gop.clear()               // no keyframe for long: start over at the next
             for (c in clients) {
-                // A browser must start decoding at a keyframe. Until this client has seen one,
-                // drop deltas; on the next keyframe mark it ready and start streaming.
-                if (!c.ready) { if (key) c.ready = true else continue }
+                if (!c.ready) { if (key) c.ready = true else continue }   // decoding starts at a keyframe
                 try { c.send(bytes) } catch (_: IOException) {}
             }
         }
     }
 
-    inner class FrameSocket(h: IHTTPSession) : WebSocket(h) {
+    inner class FrameSocket(private val h: IHTTPSession) : WebSocket(h) {
         @Volatile var ready = false
         override fun onOpen() {
-            clients.add(this)
-            ready = false
-            onClientConnect()   // force a fresh keyframe so this client can sync
+            synchronized(clients) {
+                if (!authorized(h)) return@synchronized   // someone else logged in meanwhile
+                // Replay the current picture: a still screen produces no new frames to start from.
+                try { gop.forEach { send(it) } } catch (_: IOException) { return@synchronized }
+                ready = gop.isNotEmpty()
+                clients.add(this)
+            }
+            onClientConnect()
         }
-        override fun onClose(code: WebSocketFrame.CloseCode?, reason: String?, remote: Boolean) { clients.remove(this) }
+        override fun onClose(code: WebSocketFrame.CloseCode?, reason: String?, remote: Boolean) { synchronized(clients) { clients.remove(this) } }
         override fun onMessage(message: WebSocketFrame?) {
+            if (synchronized(clients) { this !in clients }) return
             val text = message?.textPayload ?: return
             when {
                 text.startsWith("t,") -> onKey(true, text.substring(2))
                 text.startsWith("k,") -> onKey(false, text.substring(2))
                 else -> {
                     val p = text.split(',')
-                    if (p.size == 3) {
-                        val a = p[0].toIntOrNull() ?: return
-                        val x = p[1].toFloatOrNull() ?: return
-                        val y = p[2].toFloatOrNull() ?: return
-                        onInput(a, x, y)
-                    }
+                    if (p.size == 3) onInput(p[0].toIntOrNull() ?: return, p[1].toFloatOrNull() ?: return, p[2].toFloatOrNull() ?: return)
                 }
             }
         }
         override fun onPong(pong: WebSocketFrame?) {}
-        override fun onException(exception: IOException?) { clients.remove(this) }
+        override fun onException(exception: IOException?) { synchronized(clients) { clients.remove(this) } }
     }
+
+    private companion object { const val COOKIE = "appstream" }
 }

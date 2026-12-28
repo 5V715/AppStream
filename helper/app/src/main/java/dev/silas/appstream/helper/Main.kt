@@ -2,8 +2,8 @@ package dev.silas.appstream.helper
 
 import android.os.Looper
 import android.os.PowerManager
-import java.net.Inet4Address
-import java.net.NetworkInterface
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /**
  * Entry point, run via:
@@ -39,11 +39,24 @@ object Main {
         if (step("3 create virtual display") { stack.createDisplay(encoder.inputSurface, w, h, dpi, path, desktop) } == null) return
         Log.i("  display id ${stack.displayId}")
 
+        // The app shares the secret so it can show the codes; run by hand, the codes go to the log.
+        val given = System.getenv("APPSTREAM_SECRET")?.takeIf { it.length >= 32 }
+        val secret = given ?: LoginCode.random(16)
+        if (given == null) Thread {
+            while (true) {
+                val now = System.currentTimeMillis()
+                Log.i("  login code: ${LoginCode.at(secret, LoginCode.counter(now))}")
+                Thread.sleep(LoginCode.PERIOD_MS - now % LoginCode.PERIOD_MS + 50)
+            }
+        }.apply { isDaemon = true }.start()
+        val viewer = CountDownLatch(1)
+
         val ws = WsServer(
             port = port,
+            gate = LoginGate(secret),
             onInput = { action, xn, yn -> stack.onPointer(action, xn * w, yn * h) },
             onKey = { isText, value -> if (isText) stack.typeText(value) else stack.sendKey(value) },
-            onClientConnect = { Log.i("  browser connected, forcing keyframe"); encoder.requestKeyFrame() },
+            onClientConnect = { Log.i("  browser connected, forcing keyframe"); encoder.requestKeyFrame(); viewer.countDown() },
         )
         step("4 start encoder") { encoder.start { key, pts, bytes -> ws.broadcastFrame(key, pts, bytes) } } ?: return
         step("5 start web server") { ws.startSafely() } ?: return
@@ -67,14 +80,19 @@ object Main {
         if (screenOff) {
             // The desktop launcher and taskbar disappear while the phone is locked; single apps don't care.
             val keepUnlocked = (a["screenoff"] ?: if (desktop) "panel" else "sleep") == "panel"
-            if (keepUnlocked && stack.darkenPhoneScreen())
-                PowerControl.restorePanelOnWake(ctx.getSystemService(PowerManager::class.java))
-            else stack.sleepPhoneScreen()
+            if (keepUnlocked) stack.keepPhoneAwake()
+            // The login code is on the phone's screen: keep it on until someone has logged in.
+            Thread {
+                viewer.await(2, TimeUnit.MINUTES)
+                if (keepUnlocked && stack.darkenPhoneScreen())
+                    PowerControl.restorePanelOnWake(ctx.getSystemService(PowerManager::class.java))
+                else stack.sleepPhoneScreen()
+            }.apply { isDaemon = true }.start()
             Runtime.getRuntime().addShutdownHook(Thread { stack.wakePhoneScreen() })
         }
 
         Log.i("ALL STEPS PASSED. Open one of these in a browser on the same network:")
-        for (ip in lanIps()) Log.i("    http://$ip:$port/")
+        for (ip in Lan.hosts()) Log.i("    http://$ip:$port/")
         Log.i("(Ctrl-C to stop.)")
 
         // Watchdog: report encoder output every 2s. When the screen darkens, this shows
@@ -122,18 +140,5 @@ object Main {
             m[arg.substring(2, arg.indexOf('='))] = arg.substring(arg.indexOf('=') + 1)
         }
         return m
-    }
-
-    private fun lanIps(): List<String> {
-        val out = ArrayList<String>()
-        try {
-            for (nif in NetworkInterface.getNetworkInterfaces()) {
-                if (!nif.isUp || nif.isLoopback) continue
-                for (addr in nif.inetAddresses)
-                    if (addr is Inet4Address && !addr.isLoopbackAddress) out.add(addr.hostAddress ?: continue)
-            }
-        } catch (_: Throwable) {}
-        if (out.isEmpty()) out.add("<phone-ip>")
-        return out
     }
 }

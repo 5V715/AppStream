@@ -1,5 +1,6 @@
 """Runs on a CI emulator: proves the pairing fields are visible, tappable and accept typing."""
 import re, subprocess, sys, time, base64
+from engine import *
 import xml.etree.ElementTree as ET
 PKG = "dev.silas.appstream.helper"
 fails = []
@@ -85,9 +86,31 @@ if code:
     check("PAIR OK" in log, "pairing through the notification succeeds")
     adb("shell", "cmd", "statusbar", "collapse")
     adb("shell", "am", "start", "-n", f"{PKG}/.SpikeActivity"); time.sleep(4)
-    pk = [n for n in nodes() if n["text"] == "com.duolingo"]
-    adb("shell", "am", "force-stop", "com.android.settings")
-    tap("^Full desktop"); tap("^Start streaming$"); time.sleep(40)
+    adb("shell", "am", "force-stop", "com.android.settings"); adb("forward", "tcp:8080", "tcp:8080")
+    vis = lambda p: any(re.search(p, t, re.I) for t, _, _ in allnodes())
+    check(not vis("Pair using a notification") and vis("^1. Paired|^Paired, show"), "pairing folds away once paired")
+    tap("^1. Paired|^Paired, show"); check(vis("Pair using a notification"), "and unfolds on tap"); tap("^1. Paired|^Paired, hide")
+    def app_login(tag):
+        """Read the code off the phone like a person would, log in, open the stream."""
+        for _ in range(3):
+            c = next((t.replace(" ", "") for t, _, _ in allnodes() if re.fullmatch(r"\d{3} \d{3}", t)), None)
+            if c:
+                st, ck, _ = login(c)
+                if ck: print("LOGIN", tag, picture(ck, tag), "frames"); return True
+            time.sleep(20)
+        return False
+    # single app, chosen in the picker
+    tap("^(App: .*|Choose an app)$"); shot("picker"); check(vis("^Calendar$|^Camera$|^Chrome$"), "picker lists installed apps")
+    adb("shell", "input", "text", "Setti"); time.sleep(2); tap("^Settings$"); check(vis("^App: Settings$"), "picked app is selected")
+    tap("^Start streaming$"); time.sleep(12); shot("code")
+    check(app_login("app"), "the code shown in the app logs the browser in"); time.sleep(6)
+    check("com.android.settings" in adb("shell", "grep watchdog /data/local/tmp/appstream.log | tail -1"), "the picked app is the one streamed")
+    print("APPMODE", "keyguard", re.findall(r"isKeyguardShowing=(\w+)", adb("shell", "dumpsys", "activity", "activities"))[:1])
+    adb("shell", "input", "keyevent", "224"); adb("shell", "wm", "dismiss-keyguard"); time.sleep(3)
+    adb("shell", "am", "start", "-n", f"{PKG}/.SpikeActivity"); time.sleep(4)
+    # full desktop
+    tap("^Full desktop"); check(not vis("^App: "), "picker is hidden in desktop mode"); time.sleep(61 - time.time() % 60)
+    tap("^Start streaming$"); time.sleep(12); check(app_login("desk"), "login works for the desktop"); time.sleep(25)
     log = adb("logcat", "-d", "-s", "AppStreamSpike:*")
     check("CONNECT OK" in log, "app connects to its own phone without a typed port")
     log += adb("shell", "cat", "/data/local/tmp/appstream.log"); print("ENGINELOG", len(re.findall("watchdog", log)), "watchdog lines")
@@ -96,7 +119,7 @@ if code:
     adb("shell", "am", "start", "-n", f"{PKG}/.SpikeActivity"); time.sleep(4)
     running = lambda: adb("shell", "pgrep", "-f", "'helper.[M]ain'").split()
     first = running(); check(bool(first), "engine is still running before Stop")
-    tap("^Start streaming$"); time.sleep(20); second = running()
+    tap("^Start streaming$"); time.sleep(12); app_login("second"); time.sleep(5); second = running()
     check(bool(second) and not set(first) & set(second), f"Start again replaces the old engine {first} -> {second}")
     adb("shell", "input", "keyevent", "26"); time.sleep(2); adb("shell", "input", "keyevent", "224"); adb("shell", "wm", "dismiss-keyguard"); time.sleep(3)
     adb("shell", "am", "start", "-n", f"{PKG}/.SpikeActivity"); time.sleep(4)
@@ -105,7 +128,8 @@ if code:
     check(panel() == "On", "phone screen is on after Stop")
     check(not running(), "Stop button ends the engine")
 if code:
-    tap("^Start streaming$"); time.sleep(20)
+    check(not vis(r"^\d{3} \d{3}$"), "code disappears after Stop")
+    tap("^Start streaming$"); time.sleep(12); app_login("third"); time.sleep(5)
     check(panel() == "Off" and bool(running()), "streaming again, screen dark")
     beats = lambda: adb("shell", "grep", "-c", "watchdog", "/data/local/tmp/appstream.log").strip()
     adb("shell", "am", "force-stop", PKG); time.sleep(4); a = beats(); time.sleep(8); b = beats()
