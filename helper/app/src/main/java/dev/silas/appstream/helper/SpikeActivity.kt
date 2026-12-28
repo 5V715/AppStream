@@ -67,10 +67,17 @@ class SpikeActivity : Activity() {
 
         val pairBtn = Button(this).apply { text = "1 · Pair (one-time)" }
         val runBtn = Button(this).apply { text = "2 · Connect & Run engine" }
+        val copyBtn = Button(this).apply { text = "Copy log" }
 
         logView = TextView(this).apply { setTextIsSelectable(true); textSize = 12f; setPadding(0, 16, 0, 0) }
 
-        listOf<android.view.View>(host, pairPort, pairCode, pairBtn, connectPort, pkg, desktop, runBtn, logView)
+        copyBtn.setOnClickListener {
+            val cm = getSystemService(android.content.ClipboardManager::class.java)
+            cm.setPrimaryClip(android.content.ClipData.newPlainText("AppStream log", logView.text))
+            android.widget.Toast.makeText(this, "log copied", android.widget.Toast.LENGTH_SHORT).show()
+        }
+
+        listOf<android.view.View>(host, pairPort, pairCode, pairBtn, connectPort, pkg, desktop, runBtn, copyBtn, logView)
             .forEach { col.addView(it) }
         scroll = ScrollView(this).apply { addView(col) }
         setContentView(scroll)
