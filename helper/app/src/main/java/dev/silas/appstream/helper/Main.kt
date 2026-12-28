@@ -31,6 +31,11 @@ object Main {
 
         Log.i("AppStream helper build ${BuildConfig.BUILD_TAG} starting: pkg=$pkg ${w}x$h@$dpi port=$port")
 
+        // A side thread failing must not take the stream down, and must leave a trace.
+        Thread.setDefaultUncaughtExceptionHandler { t, e ->
+            Log.e("  UNEXPECTED in ${t.name}: $e"); e.stackTrace.take(8).forEach { Log.e("    at $it") }
+            if (t === Looper.getMainLooper()?.thread) kotlin.system.exitProcess(1)
+        }
         SystemContext.ensureMainLooper()
         val ctx = step("1 system context") { SystemContext.get() } ?: return
         val stack = VirtualStack(ctx)

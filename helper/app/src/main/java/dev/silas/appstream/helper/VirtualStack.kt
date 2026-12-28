@@ -249,13 +249,16 @@ class VirtualStack(private val ctx: Context) {
         exec("input", "-d", displayId.toString(), "keyevent", c.toString())
     }
 
-    private fun lockNow() {
-        // Sleeping alone locks only after the "lock after screen timeout" delay from the settings.
-        // Straight to the service: WindowManagerGlobal needs app start-up state that we don't have.
+    // Straight to the service: WindowManagerGlobal and KeyguardManager need app start-up state that
+    // this process doesn't have, and crash on Android 17.
+    private val wms: Any by lazy {
         val binder = Class.forName("android.os.ServiceManager").getMethod("getService", String::class.java).invoke(null, "window")
-        val wms = Class.forName("android.view.IWindowManager\$Stub").getMethod("asInterface", android.os.IBinder::class.java).invoke(null, binder)!!
-        wms.javaClass.getMethod("lockNow", android.os.Bundle::class.java).invoke(wms, null)
+        Class.forName("android.view.IWindowManager\$Stub").getMethod("asInterface", android.os.IBinder::class.java).invoke(null, binder)!!
     }
+    // Sleeping would lock only after the "lock after screen timeout" delay from the settings.
+    private fun lockNow() { wms.javaClass.getMethod("lockNow", android.os.Bundle::class.java).invoke(wms, null) }
+    private fun isLocked() = wms.javaClass.getMethod("isKeyguardLocked").invoke(wms) as Boolean
+
     /** Wakes the phone, then sets the panel once Android has finished turning it on. */
     private fun wakeWithPanel(on: Boolean, pm: android.os.PowerManager) {
         exec("input", "-d", displayId.toString(), "keyevent", "224")
@@ -279,7 +282,6 @@ class VirtualStack(private val ctx: Context) {
         }
         Log.i("  phone locked, panel off")
         Thread {
-            val km = ctx.getSystemService(android.app.KeyguardManager::class.java)
             var dark = true; var idleSince = 0L
             while (true) try {
                 Thread.sleep(200)
@@ -290,7 +292,7 @@ class VirtualStack(private val ctx: Context) {
                     wakeWithPanel(!dark, pm); idleSince = now
                     Log.i("  power button: phone screen ${if (dark) "off" else "on"}")
                 } else if (!dark) {
-                    if (!km.isKeyguardLocked) idleSince = now
+                    if (!isLocked()) idleSince = now
                     else if (now - idleSince > 30_000) { dark = true; PowerControl.panelPower(false); Log.i("  lock screen idle: panel off") }
                 }
             } catch (t: Throwable) { Log.e("  power watch: $t"); Thread.sleep(2000) }
