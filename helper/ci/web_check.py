@@ -69,12 +69,12 @@ setInterval(function(){peaks.push(an.map(function(a){var f=new Float32Array(1024
 async def play():
     # The phone captures against a real clock: exactly one packet per 20 ms on average, with some jitter.
     import random; t0 = time.monotonic()
-    for k in range(150):
+    for k in range(300):
         await asyncio.sleep(max(0, t0 + k * .02 + random.random() * .03 - time.monotonic())); await conn[0].send(tone(k))
 asyncio.run_coroutine_threadsafe(play(), loop).result(); pk = b.execute_script("return peaks")
 first = next((i for i, x in enumerate(pk) if x[0][1] > .3), 0); last = max([i for i, x in enumerate(pk) if x[0][1] > .3] or [0])
 gaps = sum(1 for x in pk[first:last + 1] if x[0][1] < .3); loud = [x for x in pk[first:last + 1] if x[0][1] >= .3]; print("CLOCK [received, played, audio clock, next start, state]", b.execute_script("return lg")); print("GAPS", gaps, "of", last + 1 - first); print("AUDIO", len(pk), len(loud), pk[len(pk)//2])
-check(len(loud) >= 35 and gaps == 0 and all(abs(x[0][0] - 1000) < 40 for x in loud), "tone plays at the right pitch without gaps"); check(all(x[1][1] < .01 for x in pk), "left and right stay separate")
+check(len(loud) >= 35 and gaps == 0 and all(abs(x[0][0] - 1000) < 40 for x in loud), "tone plays at the right pitch without gaps"); lag = [x[3] - x[2] for x in b.execute_script("return lg")[-6:]]; check(max(lag) < .2, f"sound stays close to live (at most {max(lag) * 1000:.0f} ms queued)"); check(all(x[1][1] < .01 for x in pk), "left and right stay separate")
 b.find_element("id", "sound").click(); time.sleep(.3); check(b.find_element("id", "sound").text == "Sound: off", "sound can be turned off")
 check(len(opened) == 1, f"the page opens exactly one connection ({len(opened)})")
 W, H = map(int, size.split("x"))

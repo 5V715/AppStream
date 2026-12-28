@@ -149,6 +149,7 @@ v.addEventListener('keydown', function(e){
 
 // Sound: raw PCM, scheduled packet by packet. Browsers allow it only after a click or key press.
 var elSound = document.getElementById('sound'), soundWanted = true, audio = null, playAt = 0;
+var clock = {at: -1, seen: 0, moves: 0, behind: false};
 function soundLabel(){
   var on = soundWanted && audio && audio.state === 'running';
   elSound.className = on ? 'on' : ''; elSound.textContent = on ? 'Sound: on' : soundWanted ? 'Turn sound on' : 'Sound: off';
@@ -169,8 +170,15 @@ wakeSound();
 function playSound(data){
   if (!soundWanted || !audio || audio.state !== 'running') return;
   var pcm = new Int16Array(data.slice(9)), n = pcm.length / 2, now = audio.currentTime;
+  // Chrome reports "running" up to two seconds before its clock moves. Packets queued meanwhile would
+  // delay the sound for good, so wait until the clock really runs.
+  var t = performance.now();
+  if (now !== clock.at) { clock.at = now; clock.seen = t; clock.moves++; }
+  else if (t - clock.seen > 150) { clock.moves = 0; playAt = 0; }
+  if (clock.moves < 3) return;
   if (playAt < now + 0.01) playAt = now + 0.08;       // start, or ran dry: rebuild a small cushion
-  if (playAt > now + 0.4) return;                     // too far behind: skip to catch up
+  if (playAt > now + 0.25) clock.behind = true;       // too far behind the picture: skip to catch up
+  if (clock.behind) { if (playAt > now + 0.1) return; clock.behind = false; }
   var buf = audio.createBuffer(2, n, 48000), l = buf.getChannelData(0), r = buf.getChannelData(1);
   for (var i = 0; i < n; i++) { l[i] = pcm[2 * i] / 32768; r[i] = pcm[2 * i + 1] / 32768; }
   var src = audio.createBufferSource(); src.buffer = buf; src.connect(speaker()); src.start(playAt);
