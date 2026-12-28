@@ -174,8 +174,10 @@ class SpikeActivity : Activity() {
         val mode = if (full) "--mode=desktop --w=1280 --h=720 --dpi=160" else "--mode=app --pkg=$target --w=1080 --h=1920 --dpi=320"
         // First end any engine from an earlier run (it holds the port). One command, because libadb can
         // reject a stream opened right after another closed. \$C keeps pkill from matching this shell.
-        val cmd = "C=Main; pkill -f 'appstream.helper.[M]ain' && sleep 1; " +
-            "CLASSPATH=${applicationInfo.sourceDir} app_process / dev.silas.appstream.helper.\$C $mode --port=8080"
+        // The trap lets this shell outlive a lost connection, so PanelOn always runs afterwards.
+        val java = "CLASSPATH=${applicationInfo.sourceDir} app_process / dev.silas.appstream.helper."
+        val cmd = "C=Main; trap : HUP; pkill -f 'appstream.helper.[M]ain' && sleep 1; " +
+            "$java\$C $mode --port=8080; ${java}PanelOn"
         UiLog.add(cmd)
         shell(cmd) { UiLog.add(it) }
         UiLog.add("engine stopped")

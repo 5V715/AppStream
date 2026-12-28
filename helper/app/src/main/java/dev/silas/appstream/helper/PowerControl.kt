@@ -58,6 +58,11 @@ object PowerControl {
 /** Run on its own after the engine ends (however it ended), so the phone is never left dark. */
 object PanelOn {
     @JvmStatic fun main(args: Array<String>) {
-        try { PowerControl.panelPower(true) } catch (t: Throwable) { Log.e("panel on failed: $t") }
+        SystemContext.ensureMainLooper()
+        try {
+            // If the phone was put to sleep meanwhile, its screen is off for that reason: leave it.
+            val pm = SystemContext.get().getSystemService(android.os.PowerManager::class.java)
+            if (pm.isInteractive) PowerControl.panelPower(true)
+        } catch (t: Throwable) { Log.e("panel on failed: $t") }
     }
 }

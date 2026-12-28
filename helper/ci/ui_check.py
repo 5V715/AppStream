@@ -95,7 +95,14 @@ if code:
     adb("shell", "input", "keyevent", "224"); adb("shell", "wm", "dismiss-keyguard"); time.sleep(3)
     adb("shell", "am", "start", "-n", f"{PKG}/.SpikeActivity"); time.sleep(4)
     shot("run"); tap("^Stop streaming$"); time.sleep(6)
+    panel = lambda: (re.findall(r"powerMode=(\w+)", adb("shell", "dumpsys", "SurfaceFlinger")) or ["?"])[0]
+    check(panel() == "On", "phone screen is on after Stop")
     check(not running(), "Stop button ends the engine")
+if code:
+    tap("^Start streaming$"); time.sleep(20)
+    check(panel() == "Off" and bool(running()), "streaming again, screen dark")
+    adb("shell", "am", "force-stop", PKG); time.sleep(8)
+    check(panel() == "On" or bool(running()), f"killing the app never leaves a dark phone (engine {running()}, panel {panel()})")
 check("android.permission.INTERNET" in adb("shell", "dumpsys", "package", PKG), "app holds INTERNET")
 print(adb("logcat", "-d", "-s", "AndroidRuntime:E", "AppStreamSpike:*"))
 print("RESULT", "FAILED" if fails else "OK"); sys.exit(bool(fails))

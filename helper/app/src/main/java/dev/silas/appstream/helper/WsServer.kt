@@ -24,7 +24,8 @@ class WsServer(
     private val clients: MutableSet<FrameSocket> = Collections.synchronizedSet(mutableSetOf())
 
     fun startSafely() {
-        try { start(SOCKET_READ_TIMEOUT, false) } catch (e: IOException) { Log.e("ws start failed: ${e.message}") }
+        // 0 = no read timeout: a viewer who only watches sends nothing, and the 5 s default cut them off.
+        try { start(0, false) } catch (e: IOException) { Log.e("ws start failed: ${e.message}") }
     }
 
     override fun openWebSocket(handshake: IHTTPSession): WebSocket = FrameSocket(handshake)
