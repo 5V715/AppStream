@@ -80,14 +80,14 @@ check(vis("^Use wireless debugging$|Pair device with pairing code|IP address"), 
 tap("^(Use wireless debugging|Off)$|main_switch"); tap("^Allow$", 3); time.sleep(4); shot("g4")
 for _ in range(6):
     if any(t == "Pair device with pairing code" and (b[1] + b[3]) / 2 < 2150 for t, b, _ in allnodes()): break   # clear of the gesture bar
-    y = 2000 if HOW == "guide" else 1800; adb("shell", "input", "swipe", "540", str(y), "540", str(y - 500), "400"); time.sleep(2)
+    y = 2000; adb("shell", "input", "swipe", "540", str(y), "540", str(y - 500), "400"); time.sleep(2)
 print("BEFOREDIALOG", dump()[:30]); tap("^Pair device with pairing code$"); time.sleep(3); shot("dialog")
 code = next((m[0] for t, _, _ in allnodes() for m in [re.fullmatch(r"\d{6}", t.strip())] if m), None)
 print("CODE", code); check(bool(code), "system pairing dialog shows a code")
 if code and HOW == "guide":
     time.sleep(3); adb("shell", "input", "tap", "540", "170"); time.sleep(2)     # into the guide, top half
     ns = allnodes(); print("GUIDE", [t for t, _, _ in ns if t][:40]); check(any(t == "Type the 6-digit code" for t, _, _ in ns), "guide notices the dialog and asks for the code"); shot("g5")
-    keys = {t: b for t, b, _ in ns if re.fullmatch(r"\d", t)}; check(len(keys) == 10, f"all keys visible in split screen ({sorted(keys)})")
+    keys = {t: b for t, b, _ in reversed(ns) if re.fullmatch(r"\d", t)}   # first match: the key, not the picture's marker; check(len(keys) == 10, f"all keys visible in split screen ({sorted(keys)})")
     wrong = "%06d" % ((int(code) + 1) % 1000000) if False else None
     for d in code:
         b = keys.get(d)
