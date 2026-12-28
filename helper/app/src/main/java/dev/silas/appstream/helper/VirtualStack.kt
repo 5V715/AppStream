@@ -256,7 +256,7 @@ class VirtualStack(private val ctx: Context) {
         val wms = Class.forName("android.view.IWindowManager\$Stub").getMethod("asInterface", android.os.IBinder::class.java).invoke(null, binder)!!
         wms.javaClass.getMethod("lockNow", android.os.Bundle::class.java).invoke(wms, null)
     }
-    /** Wakes the shared power group, then sets the panel once Android has finished turning it on. */
+    /** Wakes the phone, then sets the panel once Android has finished turning it on. */
     private fun wakeWithPanel(on: Boolean, pm: android.os.PowerManager) {
         exec("input", "-d", displayId.toString(), "keyevent", "224")
         for (i in 1..20) { if (PowerControl.phoneAwake(pm)) break; Thread.sleep(100) }
@@ -264,19 +264,20 @@ class VirtualStack(private val ctx: Context) {
     }
 
     /**
-     * Phone locked and dark, stream running. Where our display has its own power group, sleeping the
-     * phone is enough. Android 17 may keep both in one group; then the stream would sleep too, so the
-     * phone stays awake behind its lock screen with only the panel switched off.
+     * Phone locked and dark, stream running. The phone must not go to sleep: Android 17 puts our
+     * display to sleep with it. So it is locked while awake and only the panel is switched off.
      */
     fun lockPhone() {
-        try { lockNow() } catch (t: Throwable) { Log.e("  lockNow failed: ${(t as? java.lang.reflect.InvocationTargetException)?.targetException ?: t}") }
-        exec("input", "keyevent", "223")
-        Thread.sleep(1500)
-        if (legacyDisplay?.display?.state == android.view.Display.STATE_ON) { Log.i("  phone locked and asleep"); return }
-        acquireDisplayWakeLock(0)
         val pm = ctx.getSystemService(android.os.PowerManager::class.java)
-        wakeWithPanel(false, pm)
-        Log.i("  phone locked, panel off (stream shares its power state)")
+        try {
+            acquireDisplayWakeLock(0)
+            lockNow(); Thread.sleep(800)
+            check(PowerControl.panelPower(false)) { "panel request refused" }
+        } catch (t: Throwable) {   // Android 14 can't switch the panel separately
+            Log.e("  panel off failed: ${(t as? java.lang.reflect.InvocationTargetException)?.targetException ?: t}; sleeping instead")
+            exec("input", "keyevent", "223"); return
+        }
+        Log.i("  phone locked, panel off")
         Thread {
             val km = ctx.getSystemService(android.app.KeyguardManager::class.java)
             var dark = true; var idleSince = 0L

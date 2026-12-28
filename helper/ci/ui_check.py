@@ -35,6 +35,13 @@ print(adb("shell", "dumpsys", "package", PKG).split("requested permissions:")[-1
 adb("shell", "pm", "grant", PKG, "android.permission.POST_NOTIFICATIONS")
 adb("shell", "settings", "put", "global", "hide_error_dialogs", "1")
 adb("shell", "settings", "put", "secure", "show_ime_with_hard_keyboard", "1")
+# A cold emulator may still show "Pixel Launcher isn't responding": wait it out.
+for _ in range(8):
+    adb("shell", "uiautomator", "dump", "/sdcard/u.xml")
+    if "responding" not in adb("shell", "cat", "/sdcard/u.xml"): break
+    m = re.search(r'text="Wait".*?bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', adb("shell", "cat", "/sdcard/u.xml"))
+    if m: x1, y1, x2, y2 = map(int, m.groups()); adb("shell", "input", "tap", str((x1+x2)//2), str((y1+y2)//2))
+    time.sleep(10)
 adb("shell", "am", "start", "-W", "-n", f"{PKG}/.SpikeActivity"); time.sleep(6)
 ns = nodes(); show(ns); shot("start")
 title = [n for n in ns if n["text"] == "AppStream" and n["pkg"] == PKG]
