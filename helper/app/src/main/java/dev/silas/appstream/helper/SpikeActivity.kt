@@ -6,6 +6,7 @@ import android.os.Bundle
 import android.text.InputType
 import android.util.Log
 import android.view.View
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
@@ -18,19 +19,21 @@ import java.io.InputStreamReader
 /**
  * Path-B spike UI. Pairs with and connects to the phone's OWN adbd over wireless debugging, then
  * runs the engine (Main) as the shell uid — no PC. Pairing is one-time; the connect port is found
- * over mDNS, so the normal flow is just Pair once, then Connect & Run. Host/port live under an
- * "Advanced" toggle as a fallback, keeping the default form short enough to fit on screen.
+ * over mDNS, so the normal flow is Pair once, then Connect & Run.
+ *
+ * Layout: the form and the log live in two SEPARATE scroll regions, so log output auto-scrolls its
+ * own region and never moves the input fields.
  */
 class SpikeActivity : Activity() {
     private lateinit var logView: TextView
-    private lateinit var scroll: ScrollView
+    private lateinit var logScroll: ScrollView
     private val T = "AppStreamSpike"
 
     private fun log(s: String) {
         Log.i(T, s)
         runOnUiThread {
             logView.append(s + "\n")
-            scroll.post { scroll.fullScroll(ScrollView.FOCUS_DOWN) }
+            logScroll.post { logScroll.fullScroll(ScrollView.FOCUS_DOWN) }
         }
     }
 
@@ -44,7 +47,6 @@ class SpikeActivity : Activity() {
     override fun onCreate(st: Bundle?) {
         super.onCreate(st)
         val prefs = getSharedPreferences("spike", Context.MODE_PRIVATE)
-        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(24, 16, 24, 16) }
 
         fun header(t: String) = TextView(this).apply {
             text = t; textSize = 12f; setPadding(0, 16, 0, 4); alpha = 0.6f
@@ -66,7 +68,6 @@ class SpikeActivity : Activity() {
         val runBtn = Button(this).apply { text = "2 · Connect & Run engine" }
         val copyBtn = Button(this).apply { text = "Copy log" }
 
-        // Advanced (hidden by default) — only needed if mDNS auto-detect fails.
         val advanced = CheckBox(this).apply { text = "Advanced: manual host / port" }
         val host = field("adb host", prefs.getString("host", "127.0.0.1")!!).apply { visibility = View.GONE }
         val connectPort = field("connect port", prefs.getString("cport", "")!!, number = true).apply { visibility = View.GONE }
@@ -75,17 +76,23 @@ class SpikeActivity : Activity() {
             connectPort.visibility = if (on) View.VISIBLE else View.GONE
         }
 
-        logView = TextView(this).apply { setTextIsSelectable(true); textSize = 12f; setPadding(0, 12, 0, 0) }
-
+        // --- form region (its own scroll) ---
+        val form = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(24, 8, 24, 8) }
         listOf(
             header("Pairing — only the first time"), pairPort, pairCode, pairBtn,
             header("Stream"), pkg, desktop, runBtn, copyBtn,
-            advanced, host, connectPort, logView
-        ).forEach { col.addView(it) }
+            advanced, host, connectPort
+        ).forEach { form.addView(it) }
+        val formScroll = ScrollView(this).apply { addView(form) }
 
-        scroll = ScrollView(this).apply { addView(col) }
-        setContentView(scroll)
-        scroll.post { scroll.scrollTo(0, 0) }
+        // --- log region (its own scroll) ---
+        logView = TextView(this).apply { setTextIsSelectable(true); textSize = 12f; setPadding(24, 4, 24, 16) }
+        logScroll = ScrollView(this).apply { addView(logView) }
+
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        root.addView(formScroll, LinearLayout.LayoutParams(MATCH_PARENT, 0, 3f))
+        root.addView(logScroll, LinearLayout.LayoutParams(MATCH_PARENT, 0, 2f))
+        setContentView(root)
 
         copyBtn.setOnClickListener {
             val cm = getSystemService(android.content.ClipboardManager::class.java)
@@ -122,7 +129,6 @@ class SpikeActivity : Activity() {
     private fun connectAndRun(h: String, p: Int?, target: String, isDesktop: Boolean) {
         try {
             val mgr = AdbManager.get(this)
-            // Find adbd over mDNS so no port needs typing; fall back to a manual host:port if given.
             var ok = false
             try {
                 log("finding adbd via mDNS … (Wireless debugging must be ON)")
