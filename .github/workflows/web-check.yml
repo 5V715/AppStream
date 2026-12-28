@@ -8,6 +8,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg imagemagick
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg imagemagick pulseaudio pulseaudio-utils
           pip install -q selenium websockets pillow
+          # Firefox only starts sound when there is an output device
+          pulseaudio --start --exit-idle-time=-1; pactl load-module module-null-sink; pactl info | grep Sink
           python3 helper/ci/web_check.py ${{ matrix.args }} ${{ matrix.browser }}
