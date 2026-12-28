@@ -108,6 +108,9 @@ if a == "On":   # shared power state (Android 17): the button toggles the screen
     check(locked(), "power shows the lock screen"); sh("input keyevent 26"); time.sleep(5)
     check(panel() == "Off" and locked(), "power again: dark and locked"); alive("after pressing power twice")
 sh("input keyevent 26"); time.sleep(5); unlock(); time.sleep(1); check(not locked() and panel() == "On", "phone can be unlocked and used"); alive("while the phone is in use")
-print("LINES", [l for l in open("e.log").read().splitlines() if "power" in l or "lock" in l or "Error" in l][-9:]); print("LINES2", [l for l in open("e.log").read().splitlines() if "disconn" in l or "connection" in l or "logged" in l][-14:]); stop(p); check(panel() == "On", "screen is on after stopping")
+print("LINES", [l for l in open("e.log").read().splitlines() if "power" in l or "lock" in l or "Error" in l][-9:]); # Stop kills the engine while it is capturing: it can't clean up, the speaker volume must survive that.
+ws = stream(ck, timeout=1); time.sleep(4); during = vol(); sh("pkill -f 'helper.[M]ain'"); time.sleep(4)
+check(vol() == before, f"stopping mid-stream leaves the phone's volume alone ({before}, while streaming {during}, now {vol()})")
+print("LINES2", [l for l in open("e.log").read().splitlines() if "disconn" in l or "connection" in l or "logged" in l][-14:]); stop(p); check(panel() == "On", "screen is on after stopping")
 print("ELOG", [l for l in open("e.log").read().splitlines() if "panel" in l or "FAIL" in l])
 print("RESULT", "FAILED" if fails else "OK"); sys.exit(bool(fails))
