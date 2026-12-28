@@ -38,15 +38,20 @@ check(refused(cookie=first, origin="http://evil.example"), "another website can'
 check(login(good)[0] == 401, "the same code doesn't work twice")
 check(picture(first, "still") > 0, "a still desktop shows a picture right after login"); time.sleep(3)
 # --- sound ---
-subprocess.run(["adb", "push", "tone.jar", "/data/local/tmp/tone.jar"]); sh("cmd media_session volume --stream 3 --set 10")
+subprocess.run(["adb", "push", "tone.jar", "/data/local/tmp/tone.jar"])
+vol = lambda: (re.findall(r"volume is (\d+)", sh("cmd media_session volume --stream 3 --get")) or ["?"])[0]
+def play(sec): return subprocess.Popen(["adb", "shell", f"CLASSPATH=/data/local/tmp/tone.jar app_process / Tone {sec}"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+def finished(t, sec):
+    try: return t.communicate(timeout=sec)[0].decode().strip()[-200:]
+    except subprocess.TimeoutExpired: t.kill(); sh("pkill -f [T]one"); return None
+time.sleep(12); print("TONE idle route:", finished(play(3), 25)); before = vol()   # engine capture is off: nobody is watching
 ws = stream(first, timeout=1); time.sleep(3); quiet = sound(ws, 2)
-tone = subprocess.Popen(["adb", "shell", "CLASSPATH=/data/local/tmp/tone.jar app_process / Tone 14"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT); time.sleep(3)
-heard = sound(ws, 5); route = sh("dumpsys media.audio_policy"); print("SOUND", quiet, heard, [l.strip()[:140] for l in route.splitlines() if "SUBMIX" in l.upper()][:8])
-print("SOUNDLOG", [l for l in open("e.log").read().splitlines() if "sound" in l], tone.poll())
-check(heard[0] > 4 and heard[1] > 500 and abs(heard[2] - 1000) < 30, f"phone sound arrives in the browser: {heard[0]:.1f} s, {heard[2]:.0f} Hz"); check(quiet[0] < 1, "silence is not transmitted"); ws.close()
-try: print("TONE", tone.communicate(timeout=25)[0][-300:])
-except subprocess.TimeoutExpired: tone.kill(); print("TONE did not finish")
-sh("pkill -f [T]one"); time.sleep(8); check("back on the phone" in open("e.log").read(), "sound returns to the phone after the viewer leaves")
+tone = play(12); time.sleep(3)
+heard = sound(ws, 5); print("SOUND", quiet, heard, "volume", before, vol())
+check(heard[0] > 4 and abs(heard[2] - 1000) < 30, f"phone sound arrives in the browser: {heard[0]:.1f} s, {heard[2]:.0f} Hz"); check(heard[1] > 6000, f"at full loudness ({heard[1]:.0f} of 11300)"); check(quiet[0] < 1, "silence is not transmitted")
+print("TONE while watched:", finished(tone, 25)); tone = play(25); time.sleep(4); ws.close(); print("TONE viewer leaves midway:", finished(tone, 50))
+time.sleep(4); check(vol() == before, f"phone's own volume is unchanged ({before} -> {vol()})")
+print("SOUNDLOG", [l for l in open("e.log").read().splitlines() if "sound" in l]); check("back on the phone" in open("e.log").read(), "sound returns to the phone after the viewer leaves")
 next_minute()
 second = login(codes())[1]; check(bool(second) and refused(cookie=first), "a new login with the next code ends the old one")
 check(panel() == "Off", "phone panel goes dark after login"); check(not locked(), "phone is not locked (desktop mode)")

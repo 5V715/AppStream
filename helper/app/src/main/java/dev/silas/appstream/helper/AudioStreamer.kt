@@ -3,6 +3,7 @@ package dev.silas.appstream.helper
 import android.annotation.SuppressLint
 import android.content.Context
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.MediaRecorder
 
@@ -18,6 +19,19 @@ class AudioStreamer(private val ctx: Context, private val out: (ByteArray) -> Un
     @Volatile private var thread: Thread? = null
     val running get() = thread != null
 
+    // Android keeps one volume per output. The capture route has its own, usually very low; it is set
+    // to full (the viewer turns it down at the computer). The speaker's setting must stay as it was.
+    private val am by lazy { FakeContext(ctx).getSystemService(AudioManager::class.java) }
+    private var phoneVolume = -1
+    private fun fullVolume() = try {
+        am.setStreamVolume(AudioManager.STREAM_MUSIC, am.getStreamMaxVolume(AudioManager.STREAM_MUSIC), 0)
+    } catch (t: Throwable) { Log.e("  sound: could not raise the stream volume: $t") }
+    private fun restoreVolume() = try {
+        if (phoneVolume >= 0 && am.getStreamVolume(AudioManager.STREAM_MUSIC) != phoneVolume)
+            am.setStreamVolume(AudioManager.STREAM_MUSIC, phoneVolume, 0)
+        Log.i("  sound: phone volume $phoneVolume, now ${am.getStreamVolume(AudioManager.STREAM_MUSIC)}")
+    } catch (t: Throwable) { Log.e("  sound: could not check the phone volume: $t") }
+
     @SuppressLint("MissingPermission")
     fun start() {
         if (thread != null) return
@@ -27,6 +41,7 @@ class AudioStreamer(private val ctx: Context, private val out: (ByteArray) -> Un
         val rec = AudioRecord.Builder().setContext(FakeContext(ctx))
             .setAudioSource(MediaRecorder.AudioSource.REMOTE_SUBMIX)
             .setAudioFormat(format).setBufferSizeInBytes(maxOf(min, PACKET) * 4).build()
+        phoneVolume = try { am.getStreamVolume(AudioManager.STREAM_MUSIC) } catch (_: Throwable) { -1 }
         try {
             rec.startRecording()
             check(rec.recordingState == AudioRecord.RECORDSTATE_RECORDING) { "recording did not start" }
@@ -35,6 +50,8 @@ class AudioStreamer(private val ctx: Context, private val out: (ByteArray) -> Un
         me = Thread {
             var silent = 0
             try {
+                Thread.sleep(300)        // until playback has moved over to this route
+                fullVolume()
                 while (thread === me) {
                     val buf = ByteArray(PACKET)
                     val n = rec.read(buf, 0, PACKET, AudioRecord.READ_BLOCKING)
@@ -46,6 +63,8 @@ class AudioStreamer(private val ctx: Context, private val out: (ByteArray) -> Un
             } finally {
                 try { rec.stop() } catch (_: IllegalStateException) {}
                 rec.release()
+                Thread.sleep(500)
+                if (thread === me || thread == null) restoreVolume()
                 if (thread === me) thread = null
             }
         }.apply { name = "audio"; isDaemon = true }
