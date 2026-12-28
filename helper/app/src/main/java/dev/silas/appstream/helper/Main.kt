@@ -67,7 +67,9 @@ object Main {
         if (screenOff) {
             // The desktop launcher and taskbar disappear while the phone is locked; single apps don't care.
             val keepUnlocked = (a["screenoff"] ?: if (desktop) "panel" else "sleep") == "panel"
-            if (!keepUnlocked || !stack.darkenPhoneScreen()) stack.sleepPhoneScreen()
+            if (keepUnlocked && stack.darkenPhoneScreen())
+                PowerControl.restorePanelOnWake(ctx.getSystemService(PowerManager::class.java))
+            else stack.sleepPhoneScreen()
             Runtime.getRuntime().addShutdownHook(Thread { stack.wakePhoneScreen() })
         }
 

@@ -166,20 +166,29 @@ class SpikeActivity : Activity() {
         catch (e: java.io.IOException) { if (e.message?.startsWith("Stream closed") != true) throw e }
     }
 
-    /** Also ends an engine left over from an earlier app process. [M] keeps pkill from matching its own shell. */
-    private fun stopEngine() = shell("pkill -f 'appstream.helper.[M]ain'") { UiLog.add(it) }
+    private fun stopEngine() = shell("$KILL_OLD; pkill -f '^$OLD_TAIL'") { UiLog.add(it) }
 
     private fun connectAndRun(port: Int?, target: String, full: Boolean) {
         if (!connect(port)) return
         val mode = if (full) "--mode=desktop --w=1280 --h=720 --dpi=160" else "--mode=app --pkg=$target --w=1080 --h=1920 --dpi=320"
-        // First end any engine from an earlier run (it holds the port). One command, because libadb can
-        // reject a stream opened right after another closed. \$C keeps pkill from matching this shell.
-        // The trap lets this shell outlive a lost connection, so PanelOn always runs afterwards.
+        // One command, because libadb can reject a stream opened right after another closed:
+        // end an earlier engine (it holds the port), start the new one, show its log.
+        // The engine writes to a file and ignores the hang-up: with the screen dark Android cuts this
+        // app's network, and an engine writing to the app directly would block and freeze the stream.
+        // \$C keeps pkill from matching this shell. PanelOn runs however the engine ends.
         val java = "CLASSPATH=${applicationInfo.sourceDir} app_process / dev.silas.appstream.helper."
-        val cmd = "C=Main; trap : HUP; pkill -f 'appstream.helper.[M]ain' && sleep 1; " +
-            "$java\$C $mode --port=8080; ${java}PanelOn"
+        val cmd = "C=Main; L=$ENGINE_LOG; pkill -f '^$OLD_TAIL'; $KILL_OLD && sleep 1; : > \$L; " +
+            "(trap '' HUP; $java\$C $mode --port=8080; ${java}PanelOn) < /dev/null >> \$L 2>&1 & " +
+            "tail -n +1 -f \$L"
         UiLog.add(cmd)
         shell(cmd) { UiLog.add(it) }
         UiLog.add("engine stopped")
+    }
+
+    private companion object {
+        const val ENGINE_LOG = "/data/local/tmp/appstream.log"
+        // The [brackets] keep each pattern from matching the shell that runs it.
+        const val OLD_TAIL = "tail.*appstrea[m].log"
+        const val KILL_OLD = "pkill -f 'appstream.helper.[M]ain'"
     }
 }

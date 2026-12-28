@@ -73,6 +73,7 @@ code = next((m[0] for t, _, _ in allnodes() for m in [re.fullmatch(r"\d{6}", t.s
 print("CODE", code); check(bool(code), "system pairing dialog shows a code")
 if code:
     adb("shell", "cmd", "statusbar", "expand-notifications"); time.sleep(3)
+    if not any(t == "Enter code" for t, _, _ in allnodes()): tap("^AppStream pairing$", 2)   # collapsed on Android 17
     if not tap("^Enter code$", 2): shot("shade")
     adb("shell", "input", "text", code); time.sleep(2); shot("reply")
     tap("remote_input_send", 3); time.sleep(12); shot("paired")
@@ -85,14 +86,15 @@ if code:
     tap("^Full desktop"); tap("^Start streaming$"); time.sleep(40)
     log = adb("logcat", "-d", "-s", "AppStreamSpike:*")
     check("CONNECT OK" in log, "app connects to its own phone without a typed port")
+    log += adb("shell", "cat", "/data/local/tmp/appstream.log"); print("ENGINELOG", len(re.findall("watchdog", log)), "watchdog lines")
     check("ALL STEPS PASSED" in log, "engine starts from the app")
-    adb("shell", "input", "keyevent", "224"); adb("shell", "wm", "dismiss-keyguard"); time.sleep(3)
+    adb("shell", "input", "keyevent", "26"); time.sleep(2); adb("shell", "input", "keyevent", "224"); adb("shell", "wm", "dismiss-keyguard"); time.sleep(3)
     adb("shell", "am", "start", "-n", f"{PKG}/.SpikeActivity"); time.sleep(4)
     running = lambda: adb("shell", "pgrep", "-f", "'helper.[M]ain'").split()
     first = running(); check(bool(first), "engine is still running before Stop")
     tap("^Start streaming$"); time.sleep(20); second = running()
     check(bool(second) and not set(first) & set(second), f"Start again replaces the old engine {first} -> {second}")
-    adb("shell", "input", "keyevent", "224"); adb("shell", "wm", "dismiss-keyguard"); time.sleep(3)
+    adb("shell", "input", "keyevent", "26"); time.sleep(2); adb("shell", "input", "keyevent", "224"); adb("shell", "wm", "dismiss-keyguard"); time.sleep(3)
     adb("shell", "am", "start", "-n", f"{PKG}/.SpikeActivity"); time.sleep(4)
     shot("run"); tap("^Stop streaming$"); time.sleep(6)
     panel = lambda: (re.findall(r"powerMode=(\w+)", adb("shell", "dumpsys", "SurfaceFlinger")) or ["?"])[0]
@@ -101,8 +103,11 @@ if code:
 if code:
     tap("^Start streaming$"); time.sleep(20)
     check(panel() == "Off" and bool(running()), "streaming again, screen dark")
-    adb("shell", "am", "force-stop", PKG); time.sleep(8)
-    check(panel() == "On" or bool(running()), f"killing the app never leaves a dark phone (engine {running()}, panel {panel()})")
+    beats = lambda: adb("shell", "grep", "-c", "watchdog", "/data/local/tmp/appstream.log").strip()
+    adb("shell", "am", "force-stop", PKG); time.sleep(4); a = beats(); time.sleep(8); b = beats()
+    check(bool(running()) and a != b, f"stream survives Android killing the app ({a} -> {b})")
+    adb("shell", "pkill", "-f", "'helper.[M]ain'"); time.sleep(5)
+    check(panel() == "On", "phone screen comes back when the engine dies") ; pass
 check("android.permission.INTERNET" in adb("shell", "dumpsys", "package", PKG), "app holds INTERNET")
 print(adb("logcat", "-d", "-s", "AndroidRuntime:E", "AppStreamSpike:*"))
 print("RESULT", "FAILED" if fails else "OK"); sys.exit(bool(fails))

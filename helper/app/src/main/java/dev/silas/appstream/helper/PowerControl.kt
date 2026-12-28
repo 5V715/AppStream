@@ -24,6 +24,23 @@ object PowerControl {
         return m.invoke(dmg.getMethod("getInstance").invoke(null), 0, state) as? Boolean ?: true
     }
 
+    /** Is the phone itself awake? The global flag can stay true because of our virtual display. */
+    fun phoneAwake(pm: android.os.PowerManager): Boolean = try {
+        pm.javaClass.getMethod("isInteractive", Int::class.javaPrimitiveType).invoke(pm, 0) as Boolean
+    } catch (_: ReflectiveOperationException) { pm.isInteractive }
+
+    /** Someone locked and then woke the phone: they want to see it, so give the panel back. */
+    fun restorePanelOnWake(pm: android.os.PowerManager) = Thread {
+        var slept = false
+        while (true) {
+            Thread.sleep(300)
+            try {
+                if (!phoneAwake(pm)) slept = true
+                else if (slept) { panelPower(true); Log.i("  phone was woken: panel back on"); return@Thread }
+            } catch (t: Throwable) { Log.e("  wake watch failed: $t"); return@Thread }
+        }
+    }.apply { isDaemon = true }.start()
+
     fun turnMainDisplayOff() = setMode(POWER_MODE_OFF)
     fun turnMainDisplayOn() = setMode(POWER_MODE_NORMAL)
 
@@ -62,7 +79,7 @@ object PanelOn {
         try {
             // If the phone was put to sleep meanwhile, its screen is off for that reason: leave it.
             val pm = SystemContext.get().getSystemService(android.os.PowerManager::class.java)
-            if (pm.isInteractive) PowerControl.panelPower(true)
+            if (PowerControl.phoneAwake(pm)) PowerControl.panelPower(true)
         } catch (t: Throwable) { Log.e("panel on failed: $t") }
     }
 }
