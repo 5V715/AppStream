@@ -1,164 +1,165 @@
 package dev.silas.appstream.helper
 
+import android.Manifest
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.os.Bundle
+import android.provider.Settings
 import android.text.InputType
-import android.util.Log
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.view.Window
+import android.view.WindowInsets
+import android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 import java.io.BufferedReader
 import java.io.InputStreamReader
 
 /**
- * Path-B spike UI. Pairs with and connects to the phone's OWN adbd over wireless debugging, then
- * runs the engine (Main) as the shell uid — no PC. Pairing is one-time; the connect port is found
- * over mDNS, so the normal flow is Pair once, then Connect & Run.
+ * Pairs with this phone's own adbd (once), then starts the engine through it as the shell uid.
  *
- * Layout: the form and the log live in two SEPARATE scroll regions, so log output auto-scrolls its
- * own region and never moves the input fields.
+ * targetSdk 35 draws edge-to-edge, so the root view pads itself by the system bar and keyboard
+ * insets. There is no ActionBar: the content would be laid out underneath it.
  */
 class SpikeActivity : Activity() {
     private lateinit var logView: TextView
     private lateinit var logScroll: ScrollView
-    private val T = "AppStreamSpike"
-
-    private fun log(s: String) {
-        Log.i(T, s)
-        runOnUiThread {
-            logView.append(s + "\n")
-            logScroll.post { logScroll.fullScroll(ScrollView.FOCUS_DOWN) }
-        }
-    }
-
-    private fun logError(label: String, e: Throwable) {
-        val c = (e as? java.lang.reflect.InvocationTargetException)?.targetException ?: e
-        log("$label: ${c.javaClass.simpleName}: ${c.message}")
-        c.stackTrace.take(12).forEach { log("    at $it") }
-        c.cause?.let { log("  caused by ${it.javaClass.simpleName}: ${it.message}") }
-    }
+    private lateinit var pairStatus: TextView
+    private val prefs by lazy { getSharedPreferences("spike", Context.MODE_PRIVATE) }
+    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
     override fun onCreate(st: Bundle?) {
+        requestWindowFeature(Window.FEATURE_NO_TITLE)
         super.onCreate(st)
-        val prefs = getSharedPreferences("spike", Context.MODE_PRIVATE)
 
-        fun header(t: String) = TextView(this).apply {
-            text = t; textSize = 12f; setPadding(0, 16, 0, 4); alpha = 0.6f
-        }
+        fun label(t: String, size: Float, top: Int = 12) = TextView(this).apply { text = t; textSize = size; setPadding(0, dp(top), 0, dp(4)) }
         fun field(hint: String, value: String = "", number: Boolean = false) = EditText(this).apply {
-            this.hint = hint; setText(value)
+            this.hint = hint; setText(value); isSingleLine = true
             if (number) inputType = InputType.TYPE_CLASS_NUMBER
         }
+        fun button(t: String, click: () -> Unit) = Button(this).apply { text = t; isAllCaps = false; setOnClickListener { click() } }
 
-        val pairPort = field("pairing port (from Pair-with-code dialog)", number = true)
-        val pairCode = field("6-digit pairing code", number = true)
-        val pairBtn = Button(this).apply { text = "1 · Pair (one-time)" }
+        val form = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), 0, dp(16), dp(8)) }
+        fun add(vararg v: View) = v.forEach { form.addView(it, MATCH_PARENT, WRAP_CONTENT) }
 
-        val pkg = field("package to stream (app mode)", prefs.getString("pkg", "com.duolingo")!!)
-        val desktop = CheckBox(this).apply {
-            text = "Full desktop (instead of a single app)"
-            isChecked = prefs.getBoolean("desktop", false)
-        }
-        val runBtn = Button(this).apply { text = "2 · Connect & Run engine" }
-        val copyBtn = Button(this).apply { text = "Copy log" }
+        // 1. Pair
+        val port = field("Pairing port", number = true)
+        val code = field("Pairing code", number = true)
+        pairStatus = label("", 14f, 0)
+        add(label("AppStream", 22f), label("1. Pair (only once)", 16f), pairStatus,
+            button("Pair using a notification") { startNotificationPairing() },
+            label("Or type both yourself (split screen):", 13f))
+        add(LinearLayout(this).apply {
+            addView(port, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            addView(code, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            addView(button("Pair") {
+                val p = port.text.toString().toIntOrNull()
+                val c = code.text.toString()
+                if (p == null || c.length != 6) UiLog.add("enter the pairing port and the 6-digit code")
+                else background("PAIR FAILED") { Pairing.pair(applicationContext, "127.0.0.1", p, c); runOnUiThread { refresh() } }
+            }, WRAP_CONTENT, WRAP_CONTENT)
+        })
 
-        val advanced = CheckBox(this).apply { text = "Advanced: manual host / port" }
-        val host = field("adb host", prefs.getString("host", "127.0.0.1")!!).apply { visibility = View.GONE }
-        val connectPort = field("connect port", prefs.getString("cport", "")!!, number = true).apply { visibility = View.GONE }
-        advanced.setOnCheckedChangeListener { _, on ->
-            host.visibility = if (on) View.VISIBLE else View.GONE
-            connectPort.visibility = if (on) View.VISIBLE else View.GONE
-        }
+        // 2. Stream
+        val pkg = field("App package", prefs.getString("pkg", "com.duolingo")!!)
+        val desktop = CheckBox(this).apply { text = "Full desktop instead of one app"; isChecked = prefs.getBoolean("desktop", false) }
+        val connectPort = field("Connect port (only if it isn't found automatically)", number = true)
+        add(label("2. Stream", 16f), pkg, desktop, connectPort,
+            button("Start streaming") {
+                val target = pkg.text.toString().trim()
+                val full = desktop.isChecked
+                if (!full && !target.matches(Regex("[A-Za-z0-9_.]+"))) UiLog.add("that isn't a valid package name")
+                else {
+                    prefs.edit().putString("pkg", target).putBoolean("desktop", full).apply()
+                    val p = connectPort.text.toString().toIntOrNull()
+                    background("RUN FAILED") { connectAndRun(p, target, full) }
+                }
+            },
+            button("Copy log") {
+                getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("AppStream log", UiLog.text()))
+                Toast.makeText(this, "Log copied", Toast.LENGTH_SHORT).show()
+            })
 
-        // --- form region (its own scroll) ---
-        val form = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(24, 8, 24, 8) }
-        listOf(
-            header("Pairing — only the first time"), pairPort, pairCode, pairBtn,
-            header("Stream"), pkg, desktop, runBtn, copyBtn,
-            advanced, host, connectPort
-        ).forEach { form.addView(it) }
-        val formScroll = ScrollView(this).apply { addView(form) }
-
-        // --- log region (its own scroll) ---
-        logView = TextView(this).apply { setTextIsSelectable(true); textSize = 12f; setPadding(24, 4, 24, 16) }
+        logView = TextView(this).apply { setTextIsSelectable(true); textSize = 12f; setPadding(dp(16), dp(8), dp(16), dp(8)) }
         logScroll = ScrollView(this).apply { addView(logView) }
-
-        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        root.addView(formScroll, LinearLayout.LayoutParams(MATCH_PARENT, 0, 3f))
-        root.addView(logScroll, LinearLayout.LayoutParams(MATCH_PARENT, 0, 2f))
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(ScrollView(context).apply { addView(form) }, LinearLayout.LayoutParams(MATCH_PARENT, 0, 3f))
+            addView(logScroll, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+            setOnApplyWindowInsetsListener { v, insets ->
+                val i = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.ime())
+                v.setPadding(i.left, i.top, i.right, i.bottom)
+                // Give the whole remaining height to the fields while typing.
+                logScroll.visibility = if (insets.isVisible(WindowInsets.Type.ime())) View.GONE else View.VISIBLE
+                WindowInsets.CONSUMED
+            }
+        }
         setContentView(root)
-
-        copyBtn.setOnClickListener {
-            val cm = getSystemService(android.content.ClipboardManager::class.java)
-            cm.setPrimaryClip(android.content.ClipData.newPlainText("AppStream log", logView.text))
-            android.widget.Toast.makeText(this, "log copied", android.widget.Toast.LENGTH_SHORT).show()
-        }
-
-        pairBtn.setOnClickListener {
-            val h = host.text.toString().trim().ifEmpty { "127.0.0.1" }
-            val p = pairPort.text.toString().trim().toIntOrNull()
-            val c = pairCode.text.toString().trim()
-            if (p == null || c.length != 6) { log("need a pairing port and a 6-digit code"); return@setOnClickListener }
-            prefs.edit().putString("host", h).apply()
-            Thread {
-                try {
-                    log("pairing with $h:$p …")
-                    val ok = AdbManager.get(this).pair(h, p, c)
-                    log(if (ok) "PAIR OK — you won't need to pair again" else "PAIR returned false")
-                } catch (e: Throwable) { logError("PAIR FAILED", e) }
-            }.start()
-        }
-
-        runBtn.setOnClickListener {
-            val h = host.text.toString().trim().ifEmpty { "127.0.0.1" }
-            val p = connectPort.text.toString().trim().toIntOrNull()   // optional
-            val target = pkg.text.toString().trim()
-            val isDesktop = desktop.isChecked
-            prefs.edit().putString("host", h).putString("cport", (p?.toString() ?: ""))
-                .putString("pkg", target).putBoolean("desktop", isDesktop).apply()
-            Thread { connectAndRun(h, p, target, isDesktop) }.start()
-        }
+        val night = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+        window.insetsController?.setSystemBarsAppearance(if (night) 0 else APPEARANCE_LIGHT_STATUS_BARS, APPEARANCE_LIGHT_STATUS_BARS)
     }
 
-    private fun connectAndRun(h: String, p: Int?, target: String, isDesktop: Boolean) {
-        try {
-            val mgr = AdbManager.get(this)
-            var ok = false
-            try {
-                log("finding adbd via mDNS … (Wireless debugging must be ON)")
-                ok = mgr.autoConnect(this, 20_000)
-                log("autoConnect -> $ok")
-            } catch (e: Throwable) { logError("autoConnect failed", e) }
-            if (!ok && p != null) {
-                log("falling back to $h:$p …")
-                ok = mgr.connect(h, p)
-                log("connect -> $ok")
-            }
-            if (!ok) { log("could not connect — enable Wireless debugging, or tick Advanced and type the connect port"); return }
-            log("CONNECT OK")
+    override fun onStart() { super.onStart(); UiLog.listener = { runOnUiThread { refresh() } }; refresh() }
+    override fun onStop() { UiLog.listener = null; super.onStop() }
 
-            val apk = applicationInfo.sourceDir
-            val modeArgs =
-                if (isDesktop) "--mode=desktop --w=1280 --h=720 --dpi=160"
-                else "--mode=app --pkg=$target --w=1080 --h=1920 --dpi=320"
-            val cmd = "CLASSPATH=$apk app_process / dev.silas.appstream.helper.Main $modeArgs --port=8080"
-            log("running engine as shell:")
-            log(cmd)
-            val stream = mgr.openStream("shell:$cmd")
-            val reader = BufferedReader(InputStreamReader(stream.openInputStream()))
-            while (true) {
-                val line = reader.readLine() ?: break
-                log(line)
-            }
-            log("engine stream ended")
-        } catch (e: Throwable) {
-            logError("RUN FAILED", e)
-        }
+    private fun refresh() {
+        pairStatus.text = if (Pairing.isPaired(this)) "Paired. You can go straight to step 2." else "Not paired yet."
+        logView.text = UiLog.text()
+        logScroll.post { logScroll.scrollTo(0, logView.height) }
+    }
+
+    private fun background(label: String, body: () -> Unit) {
+        Thread { try { body() } catch (e: Throwable) { UiLog.error(label, e) } }.start()
+    }
+
+    // ---- pairing through the notification ----
+
+    private fun startNotificationPairing() {
+        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
+        else promptAndOpenSettings()
+    }
+
+    override fun onRequestPermissionsResult(rc: Int, p: Array<out String>, r: IntArray) {
+        if (r.firstOrNull() == PackageManager.PERMISSION_GRANTED) promptAndOpenSettings()
+        else UiLog.add("notifications are blocked: allow them for AppStream, or type port and code yourself")
+    }
+
+    private fun promptAndOpenSettings() {
+        Pairing.showCodePrompt(this)
+        val key = "toggle_adb_wireless"   // scrolls Developer options to "Wireless debugging"
+        try {
+            startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)
+                .putExtra(":settings:fragment_args_key", key)
+                .putExtra(":settings:show_fragment_args", Bundle().apply { putString(":settings:fragment_args_key", key) }))
+        } catch (e: Exception) { UiLog.error("could not open Developer options", e) }
+    }
+
+    // ---- streaming ----
+
+    private fun connectAndRun(port: Int?, target: String, full: Boolean) {
+        val mgr = AdbManager.get(applicationContext)
+        var ok = mgr.isConnected
+        if (!ok && port != null) { UiLog.add("connecting to 127.0.0.1:$port …"); ok = mgr.connect("127.0.0.1", port) }
+        if (!ok) { UiLog.add("looking for wireless debugging on this phone …"); ok = mgr.autoConnect(applicationContext, 20_000) }
+        if (!ok) { UiLog.add("could not connect: is Wireless debugging on, and is this app paired?"); return }
+        UiLog.add("CONNECT OK")
+        val mode = if (full) "--mode=desktop --w=1280 --h=720 --dpi=160" else "--mode=app --pkg=$target --w=1080 --h=1920 --dpi=320"
+        val cmd = "CLASSPATH=${applicationInfo.sourceDir} app_process / dev.silas.appstream.helper.Main $mode --port=8080"
+        UiLog.add(cmd)
+        BufferedReader(InputStreamReader(mgr.openStream("shell:$cmd").openInputStream())).forEachLine { UiLog.add(it) }
+        UiLog.add("engine stopped")
     }
 }

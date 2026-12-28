@@ -32,6 +32,7 @@ def check(ok, msg):
 
 print(adb("shell", "dumpsys", "package", PKG).split("requested permissions:")[-1].split("install permissions:")[0])
 adb("shell", "pm", "grant", PKG, "android.permission.POST_NOTIFICATIONS")
+adb("shell", "settings", "put", "global", "hide_error_dialogs", "1")
 adb("shell", "settings", "put", "secure", "show_ime_with_hard_keyboard", "1")
 adb("shell", "am", "start", "-W", "-n", f"{PKG}/.SpikeActivity"); time.sleep(6)
 ns = nodes(); show(ns); shot("start")
@@ -48,6 +49,44 @@ for key, value in (("pairing port", "41234"), ("pairing code", "123456")):
     adb("shell", "input", "text", value); time.sleep(2)
     check(any(n["text"] == value for n in nodes()), f"typing into '{key}' works")
 shot("typed")
+
+# --- real pairing + engine start against the emulator's own wireless debugging ---
+def allnodes():
+    adb("shell", "uiautomator", "dump", "/sdcard/u.xml")
+    try:
+        return [(n.get("text") or n.get("content-desc") or "", list(map(int, re.findall(r"-?\d+", n.get("bounds")))), n.get("resource-id")) for n in ET.fromstring(adb("exec-out", "cat", "/sdcard/u.xml", raw=True)).iter("node")]
+    except ET.ParseError: return []
+def tap(pattern, tries=6):
+    for _ in range(tries):
+        for t, b, i in allnodes():
+            if re.search(pattern, t, re.I) or re.search(pattern, i or ""):
+                adb("shell", "input", "tap", str((b[0]+b[2])//2), str((b[1]+b[3])//2)); time.sleep(3); return True
+        time.sleep(2)
+    print("TAPMISS", pattern, [t for t, _, _ in allnodes() if t][:40]); return False
+adb("shell", "input", "keyevent", "4"); time.sleep(2)
+adb("shell", "settings", "put", "global", "development_settings_enabled", "1")
+tap("^Pair using a notification$"); shot("settings")
+check("Enter code" in adb("shell", "dumpsys", "notification", "--noredact"), "code-entry notification is posted")
+tap("^Wireless debugging$"); tap("^(Use wireless debugging|switch_text|Off)$|main_switch"); tap("^Allow$", 3); time.sleep(3)
+tap("^Pair device with pairing code$"); shot("dialog")
+code = next((m[0] for t, _, _ in allnodes() for m in [re.fullmatch(r"\d{6}", t.strip())] if m), None)
+print("CODE", code); check(bool(code), "system pairing dialog shows a code")
+if code:
+    adb("shell", "cmd", "statusbar", "expand-notifications"); time.sleep(3)
+    if not tap("^Enter code$", 2): shot("shade")
+    adb("shell", "input", "text", code); time.sleep(2); shot("reply")
+    tap("remote_input_send", 3); time.sleep(12); shot("paired")
+    log = adb("logcat", "-d", "-s", "AppStreamSpike:*")
+    check("PAIR OK" in log, "pairing through the notification succeeds")
+    adb("shell", "cmd", "statusbar", "collapse")
+    adb("shell", "am", "start", "-n", f"{PKG}/.SpikeActivity"); time.sleep(4)
+    pk = [n for n in nodes() if n["text"] == "com.duolingo"]
+    adb("shell", "am", "force-stop", "com.android.settings")
+    tap("^Full desktop"); tap("^Start streaming$"); time.sleep(40)
+    log = adb("logcat", "-d", "-s", "AppStreamSpike:*")
+    check("CONNECT OK" in log, "app connects to its own phone without a typed port")
+    check("ALL STEPS PASSED" in log, "engine starts from the app")
+    print(adb("shell", "screencap", "-p", "/dev/null")); shot("run")
 check("android.permission.INTERNET" in adb("shell", "dumpsys", "package", PKG), "app holds INTERNET")
 print(adb("logcat", "-d", "-s", "AndroidRuntime:E", "AppStreamSpike:*"))
 print("RESULT", "FAILED" if fails else "OK"); sys.exit(bool(fails))
