@@ -9,25 +9,35 @@ html = re.search(r'val HTML = """\n(.*?)\n"""', kt, re.S)[1]; login = re.search(
 csp = "".join(re.findall(r'"([^"]*)"', re.search(r'"Content-Security-Policy",(.*?)\)\n', open("helper/app/src/main/java/dev/silas/appstream/helper/WsServer.kt").read(), re.S)[1]))
 js = open("helper/app/src/main/resources/web/jmuxer.min.js").read()
 size, nframes = sys.argv[1], int(sys.argv[2])
-subprocess.run(f"ffmpeg -v error -y -f lavfi -i testsrc=size={size}:rate=30 -frames:v {nframes} -c:v libx264 -profile:v baseline -g 300 -x264opts slices=1 -bsf:v h264_metadata=aud=remove -f h264 t.h264", shell=True, check=True)
+L = nframes - 1   # all frames mid grey, the last but one bright, the last dark: easy to tell apart
+subprocess.run(f"ffmpeg -v error -y -f lavfi -i \"nullsrc=size={size}:rate=30,format=yuv420p,geq=lum='if(eq(N,{L}),40,if(eq(N,{L-1}),200,120))':cb=128:cr=128\" -frames:v {nframes} -pix_fmt yuv420p -c:v libx264 -bf 0 -profile:v baseline -g 300 -x264opts slices=1 -bsf:v h264_metadata=aud=remove -f h264 t.h264", shell=True, check=True)
 raw = open("t.h264", "rb").read(); parts = [p for p in re.split(b"\x00\x00\x00\x01|\x00\x00\x01", raw) if p]
 frames, head = [], b""
 for p in parts:
     head += b"\x00\x00\x00\x01" + p
     if p[0] & 31 in (1, 5): frames.append((p[0] & 31 == 5, head)); head = b""
 print("frames", len(frames), "csp", csp)
-got = []
+got = []; more = asyncio.Event(); loop = None
 def req(conn, r):
     b = {"/": (html, "text/html; charset=utf-8"), "/login": (login.replace("%MESSAGE%", "Too many wrong codes. Try again in 30 seconds."), "text/html; charset=utf-8"), "/jmuxer.js": (js, "text/javascript"), "/session": ("ok", "text/plain")}.get(r.path)
     if b: return Response(200, "OK", Headers({"Content-Type": b[1], "Content-Security-Policy": csp, "Content-Length": str(len(b[0].encode()))}), b[0].encode())
 async def ws(c):
-    for i, (k, f) in enumerate(frames): await c.send(bytes([1 if k else 2]) + struct.pack(">q", i * 33333) + f)   # then a still screen: nothing more
+    async def push(fs):
+        for i, (k, f) in fs: await c.send(bytes([1 if k else 2]) + struct.pack(">q", i * 33333) + f)
+    todo = list(enumerate(frames)); await push(todo[:-1] or todo)          # then a still screen
+    async def later(): await more.wait(); await push(todo[-1:])
+    asyncio.create_task(later())
     async for m in c: got.append(m)
 async def main():
+    global loop; loop = asyncio.get_running_loop()
     async with serve(ws, "127.0.0.1", 8099, process_request=req): await asyncio.Future()
 threading.Thread(target=lambda: asyncio.run(main()), daemon=True).start(); time.sleep(1)
-o = webdriver.ChromeOptions(); [o.add_argument(x) for x in ("--headless=new", "--no-sandbox")]; o.set_capability("goog:loggingPrefs", {"browser": "ALL"})
-b = webdriver.Chrome(options=o); fails = []
+if len(sys.argv) > 3 and sys.argv[3] == "firefox":
+    o = webdriver.FirefoxOptions(); o.add_argument("-headless"); b = webdriver.Firefox(options=o); b.get_log = lambda _: []
+else:
+    o = webdriver.ChromeOptions(); [o.add_argument(x) for x in ("--headless=new", "--no-sandbox")]; o.set_capability("goog:loggingPrefs", {"browser": "ALL"})
+    b = webdriver.Chrome(options=o)
+fails = []
 def check(ok, m): print(("PASS " if ok else "FAIL ") + m); ok or fails.append(m)
 def shot(n):
     b.save_screenshot(n + ".png"); subprocess.run(["convert", n + ".png", "-resize", "600x500", "-quality", "70", n + ".jpg"]); print(f"SHOT {n} " + base64.b64encode(open(n + ".jpg", "rb").read()).decode())
@@ -35,6 +45,16 @@ b.set_window_size(1100, 700); b.get("http://127.0.0.1:8099/login"); shot("login"
 b.get("http://127.0.0.1:8099/"); time.sleep(5)
 print("STATE", b.execute_script("return {state:elState.textContent,fed:fed,rs:v.readyState,err:v.error&&v.error.message,ct:v.currentTime,vw:v.videoWidth,buf:v.buffered.length?[v.buffered.start(0),v.buffered.end(0)]:null,paused:v.paused}"))
 for l in b.get_log("browser"): print("CONSOLE", l["message"][:300])
+# The newest frame sent must be the one on screen, before and after a pause.
+import io; from PIL import Image, ImageStat
+def grey():
+    js = "var c=document.createElement('canvas');c.width=16;c.height=9;c.getContext('2d').drawImage(v,0,0,16,9);return c.toDataURL()"
+    return ImageStat.Stat(Image.open(io.BytesIO(base64.b64decode(b.execute_script(js).split(",")[1]))).convert("L")).mean[0]
+g = grey()
+if nframes == 1: check(g < 70, f"the only frame is visible ({g:.0f})")
+else:
+    check(g > 180, f"newest frame is visible on a still screen ({g:.0f})")
+    loop.call_soon_threadsafe(more.set); time.sleep(.5); g = grey(); check(g < 70, f"a single later change appears within half a second ({g:.0f})")
 W, H = map(int, size.split("x"))
 for s in ((1100, 700), (500, 900), (1600, 500)):
     b.set_window_size(*s); time.sleep(1)

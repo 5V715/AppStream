@@ -32,7 +32,7 @@ check("<video" in http_("GET", "/", cookie=first)[2], "logged-in browser gets th
 check(refused(cookie=first, origin="http://evil.example"), "another website can't use the login")
 check(login(good)[0] == 401, "the same code doesn't work twice")
 check(picture(first, "still") > 0, "a still desktop shows a picture right after login"); time.sleep(3)
-time.sleep(61 - time.time() % 60)
+next_minute()
 second = login(codes())[1]; check(bool(second) and refused(cookie=first), "a new login with the next code ends the old one")
 check(panel() == "Off", "phone panel goes dark after login"); check(not locked(), "phone is not locked (desktop mode)")
 ws = stream(second); alive = True; end = time.time() + 75
@@ -45,9 +45,10 @@ check(panel() == "Off" and not locked(), "still dark and unlocked past the 15 s 
 # --- a real browser ---
 from selenium import webdriver
 o = webdriver.ChromeOptions(); [o.add_argument(x) for x in ("--headless=new", "--no-sandbox", "--window-size=1100,700")]
-b = webdriver.Chrome(options=o); time.sleep(61 - time.time() % 60)
+b = webdriver.Chrome(options=o); next_minute()
 b.get("http://127.0.0.1:8080/"); b.save_screenshot("login.png")
 b.find_element("id", "code").send_keys(codes()); b.find_element("tag name", "button").click(); time.sleep(8)
+b.set_window_size(1100, 700)
 for size in ((1100, 700), (500, 900), (1600, 500)):
     b.set_window_size(*size); time.sleep(2)
     r = b.execute_script("var r=v.getBoundingClientRect();return {l:r.left,t:r.top,r:r.right,b:r.bottom,W:innerWidth,H:innerHeight,vw:v.videoWidth,vh:v.videoHeight,bar:document.getElementById('bar').offsetHeight,sw:document.documentElement.scrollWidth,sh:document.documentElement.scrollHeight}")
@@ -67,7 +68,7 @@ unlock(); check(panel() == "On", "and wakes normally")
 # --- experiment: can the desktop live with a really locked phone? ---
 if True:
     unlock(); open("e.log", "w").close(); p = start(); ck = login(codes())[1]
-    if not ck: time.sleep(61 - time.time() % 60); ck = login(codes())[1]
+    if not ck: next_minute(); ck = login(codes())[1]
     picture(ck, "x_unlocked"); d = re.search(r"display id (\d+)", open("e.log").read())[1]
     def note(t):
         dd = sh("dumpsys display"); print("EXP", t, "locked", locked(), "wake", re.findall(r"mWakefulness=(\w+)", sh("dumpsys power"))[:1], "power", re.findall(r"powerMode=(\w+)", sh("dumpsys SurfaceFlinger")), "states", re.findall(r"mScreenState=(\w+)", dd))

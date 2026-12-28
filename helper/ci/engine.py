@@ -1,8 +1,11 @@
 """Shared by the checks: log in like a browser does and look at the stream."""
 import base64, glob, hashlib, hmac, http.client, struct, subprocess, time, websocket
 SECRET = "0123456789abcdef" * 2
+def now():   # the phone's clock, not this machine's
+    return int(subprocess.run(["adb", "shell", "date", "+%s%3N"], capture_output=True, text=True).stdout) / 1000
+def next_minute(): time.sleep(61 - now() % 60)
 def codes(secret=SECRET):
-    c = int(time.time() * 1000) // 60000
+    c = int(now()) // 60
     f = lambda n: "%06d" % (struct.unpack(">Q", hmac.new(secret.encode(), struct.pack(">q", n), hashlib.sha256).digest()[:8])[0] % 1000000)
     return f(c)
 def http_(method, path, body=None, cookie=None):

@@ -73,6 +73,7 @@ object BrowserPage {
 <script>
 var v = document.getElementById('v');
 var elFed = document.getElementById('fed'), elState = document.getElementById('state');
+var END = [0, 0, 0, 1, 9, 240];
 var fed = 0, jmuxer = null, ws = null;
 
 // Largest size that fits the window completely. Sizing the element itself (rather than letterboxing
@@ -86,16 +87,22 @@ function fit(){
 new ResizeObserver(fit).observe(stage);
 v.addEventListener('loadedmetadata', fit); v.addEventListener('resize', fit); fit();
 
+// jMuxer drops everything that arrives before the browser's media source is open, so connect after.
 function initMuxer(){
   jmuxer = new JMuxer({
     node: 'v',
     mode: 'video',
     flushingTime: 0,     // lowest latency
+    maxDelay: 200,
     clearBuffer: true,
-    fps: 30,
-    onError: function(e){ elState.textContent = 'muxer error: ' + e; },
+    fps: 60,
+    onReady: function(again){ if (!again) connect(); },
+    onError: function(e){ elState.textContent = 'player error: ' + (e.error || e); },
     onMissingVideoFrames: function(){ /* ignore */ }
   });
+  // A frame that arrives while the previous one is being appended would wait for the next frame,
+  // which on a still screen never comes.
+  setInterval(function(){ if (jmuxer.bufferControllers) jmuxer.releaseBuffer(); }, 40);
 }
 
 function send(action, ev){
@@ -130,7 +137,7 @@ v.addEventListener('keydown', function(e){
 function connect(){
   ws = new WebSocket('ws://' + location.host + '/stream');
   ws.binaryType = 'arraybuffer';
-  ws.onopen = function(){ elState.textContent = 'connected'; if (!jmuxer) initMuxer(); };
+  ws.onopen = function(){ elState.textContent = 'connected'; };
   ws.onclose = function(){
     elState.textContent = 'disconnected, retrying...';
     fetch('/session', {cache: 'no-store'})
@@ -139,15 +146,19 @@ function connect(){
   };
   ws.onmessage = function(ev){
     // header: [1 byte type][int64 pts]; payload = Annex-B H.264
-    var payload = new Uint8Array(ev.data, 9);
+    // jMuxer keeps the last unit of a message back until it sees the start of another one. An access
+    // unit delimiter (which it ignores) at the end makes it use the frame right away.
+    var payload = new Uint8Array(ev.data.byteLength - 9 + END.length);
+    payload.set(new Uint8Array(ev.data, 9)); payload.set(END, ev.data.byteLength - 9);
     try {
-      jmuxer.feed({ video: payload });
-      fed++; if (fed % 30 === 0) elFed.textContent = fed;
+      // Every message is one complete frame; giving a duration (ms) makes jMuxer show it at once.
+      jmuxer.feed({ video: payload, duration: 16 });
+      fed++; if (fed < 30 || fed % 30 === 0) elFed.textContent = fed;
       if (fed === 1) elState.textContent = 'streaming';
     } catch (e){ elState.textContent = 'feed error: ' + e.message; }
   };
 }
-connect();
+initMuxer();
 </script>
 </body>
 </html>

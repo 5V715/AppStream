@@ -68,7 +68,11 @@ adb("shell", "input", "keyevent", "4"); time.sleep(2)
 adb("shell", "settings", "put", "global", "development_settings_enabled", "1")
 tap("^Pair using a notification$"); shot("settings")
 check("Enter code" in adb("shell", "dumpsys", "notification", "--noredact"), "code-entry notification is posted")
-tap("^Wireless debugging$"); tap("^(Use wireless debugging|switch_text|Off)$|main_switch"); tap("^Allow$", 3); time.sleep(3)
+if not tap("^Wireless debugging$", 2):
+    for _ in range(12):
+        adb("shell", "input", "swipe", "500", "900", "500", "1500", "300"); time.sleep(1)
+        if tap("^Wireless debugging$", 1): break
+tap("^(Use wireless debugging|switch_text|Off)$|main_switch"); tap("^Allow$", 3); time.sleep(3)
 tap("^Pair device with pairing code$"); shot("dialog")
 code = next((m[0] for t, _, _ in allnodes() for m in [re.fullmatch(r"\d{6}", t.strip())] if m), None)
 print("CODE", code); check(bool(code), "system pairing dialog shows a code")
@@ -97,6 +101,8 @@ if code:
             if c:
                 st, ck, _ = login(c)
                 if ck: print("LOGIN", tag, picture(ck, tag), "frames"); return True
+                print("LOGIN", tag, "refused", st, _[-300:])
+            else: print("LOGIN", tag, "no code on screen", [t for t, _, _ in allnodes()][:25])
             time.sleep(20)
         return False
     # single app, chosen in the picker
@@ -109,7 +115,7 @@ if code:
     adb("shell", "input", "keyevent", "224"); adb("shell", "wm", "dismiss-keyguard"); time.sleep(3)
     adb("shell", "am", "start", "-n", f"{PKG}/.SpikeActivity"); time.sleep(4)
     # full desktop
-    tap("^Full desktop"); check(not vis("^App: "), "picker is hidden in desktop mode"); time.sleep(61 - time.time() % 60)
+    tap("^Full desktop"); check(not vis("^App: "), "picker is hidden in desktop mode"); next_minute()
     tap("^Start streaming$"); time.sleep(12); check(app_login("desk"), "login works for the desktop"); time.sleep(25)
     log = adb("logcat", "-d", "-s", "AppStreamSpike:*")
     check("CONNECT OK" in log, "app connects to its own phone without a typed port")
