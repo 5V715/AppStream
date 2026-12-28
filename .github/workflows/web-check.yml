@@ -1,0 +1,13 @@
+name: Web page check
+on: { push: { paths: ['helper/app/src/main/**', 'helper/ci/web_check.py', '.github/workflows/web-check.yml'] }, workflow_dispatch: {} }
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    strategy: { fail-fast: false, matrix: { args: ['1280x720 60', '1280x720 1', '1080x1920 3'] } }
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg imagemagick
+          pip install -q selenium websockets
+          python3 helper/ci/web_check.py ${{ matrix.args }}
