@@ -31,7 +31,7 @@ def check(ok, m):
 panel = lambda: (re.findall(r"powerMode=(\w+)", sh("dumpsys SurfaceFlinger")) or ["?"])[0]
 locked = lambda: "isKeyguardShowing=true" in sh("dumpsys activity activities") + sh("dumpsys window")
 def unlock():
-    sh("input keyevent 224"); time.sleep(1); sh("input keyevent 82"); time.sleep(1); sh("input text 1234"); sh("input keyevent 66"); time.sleep(3)
+    sh("input keyevent 224"); time.sleep(1); sh("wm dismiss-keyguard"); time.sleep(2); sh("input -d 0 text 1234"); sh("input -d 0 keyevent 66"); time.sleep(3)
 def start():
     p = subprocess.Popen(["adb", "shell", f"CLASSPATH={apk} app_process / dev.silas.appstream.helper.Main --mode=desktop --w=1280 --h=720 --dpi=160"], stdout=open("e.log", "w"), stderr=subprocess.STDOUT); time.sleep(12); return p
 def stop(p):
@@ -47,7 +47,8 @@ check(alive, "an idle viewer stays connected for 40 s")
 check(panel() == "Off" and not locked(), "still dark and unlocked past the 15 s screen timeout"); frame("desktop")
 stop(p); check(panel() == "On", "panel is back on after stopping")
 p = start(); sh("input keyevent 26"); time.sleep(3); check(locked(), "power button still locks the phone")
-unlock(); check(panel() == "On" and not locked(), "phone can be woken and unlocked during a stream"); frame("after_unlock")
+sh("input keyevent 224"); time.sleep(3); check(panel() == "On", "waking the phone brings its screen back")
+unlock(); check(panel() == "On" and not locked(), "phone can be unlocked during a stream"); frame("after_unlock")
 sh("input keyevent 223"); time.sleep(3); stop(p); check(panel() == "Off", "a sleeping phone stays dark after stopping")
 unlock(); check(panel() == "On", "and wakes normally")
 print("ELOG", [l for l in open("e.log").read().splitlines() if "panel" in l or "FAIL" in l])

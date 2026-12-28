@@ -27,7 +27,13 @@ object PowerControl {
     /** Is the phone itself awake? The global flag can stay true because of our virtual display. */
     fun phoneAwake(pm: android.os.PowerManager): Boolean = try {
         pm.javaClass.getMethod("isInteractive", Int::class.javaPrimitiveType).invoke(pm, 0) as Boolean
-    } catch (_: ReflectiveOperationException) { pm.isInteractive }
+    } catch (_: ReflectiveOperationException) {
+        try {   // Android 15 has it only on the service interface
+            val f = android.os.PowerManager::class.java.getDeclaredField("mService").apply { isAccessible = true }
+            val svc = f.get(pm)!!
+            svc.javaClass.getMethod("isDisplayInteractive", Int::class.javaPrimitiveType).invoke(svc, 0) as Boolean
+        } catch (_: ReflectiveOperationException) { pm.isInteractive }
+    }
 
     /** Someone locked and then woke the phone: they want to see it, so give the panel back. */
     fun restorePanelOnWake(pm: android.os.PowerManager) = Thread {

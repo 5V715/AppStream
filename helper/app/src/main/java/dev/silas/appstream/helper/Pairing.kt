@@ -61,21 +61,24 @@ object Pairing {
             Icon.createWithResource(ctx, android.R.drawable.ic_menu_edit), "Enter code", pi)
             .addRemoteInput(RemoteInput.Builder(KEY_CODE).setLabel("6-digit pairing code").build())
             .build()
+        // No tap action: opening the app would close the system dialog and invalidate the code.
         post(ctx, "AppStream pairing", text) { addAction(action).setOngoing(true) }
     }
 
-    fun showResult(ctx: Context, title: String, text: String) = post(ctx, title, text) { setAutoCancel(true) }
+    fun showResult(ctx: Context, title: String, text: String) = post(ctx, title, text) {
+        setAutoCancel(true)
+        setContentIntent(PendingIntent.getActivity(ctx, 1, Intent(ctx, SpikeActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE))
+    }
 
     private fun post(ctx: Context, title: String, text: String, more: Notification.Builder.() -> Unit) {
         val nm = ctx.getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(CHANNEL, "Pairing", NotificationManager.IMPORTANCE_HIGH))
-        val open = PendingIntent.getActivity(ctx, 1, Intent(ctx, SpikeActivity::class.java)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE)
         nm.notify(ID, Notification.Builder(ctx, CHANNEL)
             .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
             .setContentTitle(title).setContentText(text)
             .setStyle(Notification.BigTextStyle().bigText(text))
-            .setContentIntent(open).apply(more).build())
+            .apply(more).build())
     }
 
     /** Blocking. Returns true once this phone's adbd has accepted our key. */

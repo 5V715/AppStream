@@ -37,6 +37,7 @@ def phone_ok(tag):
         sh("am start -W -n com.android.settings/.Settings"); time.sleep(3)
         sh(f"input -d 0 keyevent {key}"); time.sleep(4)
         check(HOME in focus(), f"{tag}: {name} works on the phone")
+sh("input keyevent 3"); time.sleep(20)   # let a cold emulator settle
 phone_ok("before")
 p = subprocess.Popen(["adb", "shell", f"CLASSPATH={apk} app_process / dev.silas.appstream.helper.Main --mode=desktop --w=1280 --h=720 --dpi=160 --port=8080"], stdout=open("engine.log", "w"), stderr=subprocess.STDOUT)
 time.sleep(15)
