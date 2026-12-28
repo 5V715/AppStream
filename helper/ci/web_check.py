@@ -64,7 +64,7 @@ b.find_element("id", "sound").click() if b.find_element("id", "sound").text != "
 t0 = time.time()
 while time.time() - t0 < 8 and b.find_element("id", "sound").text != "Sound: on": time.sleep(.1)
 print(f"SOUND started after {time.time() - t0:.1f} s"); print("SOUND1", b.execute_script("return [audio && audio.state, elSound.textContent]")); check(b.find_element("id", "sound").text == "Sound: on", "sound turns on with a click")
-b.execute_script("""window.peaks=[];var sp=audio.createChannelSplitter(2);speaker().connect(sp);window.an=[0,1].map(function(c){var a=audio.createAnalyser();a.fftSize=2048;sp.connect(a,c);return a});
+b.execute_script("""window.peaks=[];window.lg=[];var op=playSound,got=0,sch=0,oc=audio.createBufferSource.bind(audio);audio.createBufferSource=function(){sch++;return oc()};playSound=function(d){got++;op(d)};setInterval(function(){lg.push([got,sch,+audio.currentTime.toFixed(2),+playAt.toFixed(2),audio.state])},300);var sp=audio.createChannelSplitter(2);speaker().connect(sp);window.an=[0,1].map(function(c){var a=audio.createAnalyser();a.fftSize=2048;sp.connect(a,c);return a});
 setInterval(function(){peaks.push(an.map(function(a){var f=new Float32Array(1024),t=new Float32Array(2048);a.getFloatFrequencyData(f);a.getFloatTimeDomainData(t);var m=0;for(var i=1;i<1024;i++)if(f[i]>f[m])m=i;var q=0;t.forEach(function(x){q+=x*x});return [m*48000/2048,Math.sqrt(q/2048)]}))},50)""")
 async def play():
     # The phone captures against a real clock: exactly one packet per 20 ms on average, with some jitter.
@@ -73,7 +73,7 @@ async def play():
         await asyncio.sleep(max(0, t0 + k * .02 + random.random() * .03 - time.monotonic())); await conn[0].send(tone(k))
 asyncio.run_coroutine_threadsafe(play(), loop).result(); pk = b.execute_script("return peaks")
 first = next((i for i, x in enumerate(pk) if x[0][1] > .3), 0); last = max([i for i, x in enumerate(pk) if x[0][1] > .3] or [0])
-gaps = sum(1 for x in pk[first:last + 1] if x[0][1] < .3); loud = [x for x in pk[first:last + 1] if x[0][1] >= .3]; print("GAPS", gaps, "of", last + 1 - first); print("AUDIO", len(pk), len(loud), pk[len(pk)//2])
+gaps = sum(1 for x in pk[first:last + 1] if x[0][1] < .3); loud = [x for x in pk[first:last + 1] if x[0][1] >= .3]; print("CLOCK [received, played, audio clock, next start, state]", b.execute_script("return lg")); print("GAPS", gaps, "of", last + 1 - first); print("AUDIO", len(pk), len(loud), pk[len(pk)//2])
 check(len(loud) >= 35 and gaps == 0 and all(abs(x[0][0] - 1000) < 40 for x in loud), "tone plays at the right pitch without gaps"); check(all(x[1][1] < .01 for x in pk), "left and right stay separate")
 b.find_element("id", "sound").click(); time.sleep(.3); check(b.find_element("id", "sound").text == "Sound: off", "sound can be turned off")
 check(len(opened) == 1, f"the page opens exactly one connection ({len(opened)})")
@@ -89,4 +89,5 @@ for s in ((1100, 700), (500, 900), (1600, 500)):
 from selenium.webdriver import ActionChains
 got.clear(); ActionChains(b).move_to_element(b.find_element("id", "v")).click().send_keys("aß,").perform(); time.sleep(1); print("SENT", got)
 check(any(re.match(r"0,0\.(49|50)\d*,0\.(49|50)", m) for m in got), "clicking the middle lands in the middle"); check("t,a" in got and "t,ß" in got and "t,," in got, "typing is sent")
+b.quit()   # a leftover browser would keep reconnecting and disturb the next run
 print("RESULT", "FAILED" if fails else "OK"); sys.exit(bool(fails))
