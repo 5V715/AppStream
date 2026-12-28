@@ -159,8 +159,12 @@ class SpikeActivity : Activity() {
         return ok
     }
 
-    private fun shell(cmd: String, line: (String) -> Unit) =
-        BufferedReader(InputStreamReader(AdbManager.get(applicationContext).openStream("shell:$cmd").openInputStream())).forEachLine(line)
+    /** Runs a shell command, blocking until it ends. libadb signals the end as "Stream closed", not EOF. */
+    private fun shell(cmd: String, line: (String) -> Unit) {
+        val reader = BufferedReader(InputStreamReader(AdbManager.get(applicationContext).openStream("shell:$cmd").openInputStream()))
+        try { reader.forEachLine(line) }
+        catch (e: java.io.IOException) { if (e.message?.startsWith("Stream closed") != true) throw e }
+    }
 
     /** Also ends an engine left over from an earlier run. [M] keeps pkill from matching its own shell. */
     private fun stopEngine() = shell("pkill -f 'appstream.helper.[M]ain'; sleep 1") { UiLog.add(it) }
