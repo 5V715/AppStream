@@ -166,14 +166,16 @@ class SpikeActivity : Activity() {
         catch (e: java.io.IOException) { if (e.message?.startsWith("Stream closed") != true) throw e }
     }
 
-    /** Also ends an engine left over from an earlier run. [M] keeps pkill from matching its own shell. */
-    private fun stopEngine() = shell("pkill -f 'appstream.helper.[M]ain'; sleep 1") { UiLog.add(it) }
+    /** Also ends an engine left over from an earlier app process. [M] keeps pkill from matching its own shell. */
+    private fun stopEngine() = shell("pkill -f 'appstream.helper.[M]ain'") { UiLog.add(it) }
 
     private fun connectAndRun(port: Int?, target: String, full: Boolean) {
         if (!connect(port)) return
-        stopEngine()   // two engines would fight over the port
         val mode = if (full) "--mode=desktop --w=1280 --h=720 --dpi=160" else "--mode=app --pkg=$target --w=1080 --h=1920 --dpi=320"
-        val cmd = "CLASSPATH=${applicationInfo.sourceDir} app_process / dev.silas.appstream.helper.Main $mode --port=8080"
+        // First end any engine from an earlier run (it holds the port). One command, because libadb can
+        // reject a stream opened right after another closed. \$C keeps pkill from matching this shell.
+        val cmd = "C=Main; pkill -f 'appstream.helper.[M]ain' && sleep 1; " +
+            "CLASSPATH=${applicationInfo.sourceDir} app_process / dev.silas.appstream.helper.\$C $mode --port=8080"
         UiLog.add(cmd)
         shell(cmd) { UiLog.add(it) }
         UiLog.add("engine stopped")
