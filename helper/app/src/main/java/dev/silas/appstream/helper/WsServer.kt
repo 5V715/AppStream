@@ -127,7 +127,10 @@ class WsServer(
             }
             onClientConnect()
         }
-        override fun onClose(code: WebSocketFrame.CloseCode?, reason: String?, remote: Boolean) { synchronized(clients) { clients.remove(this) } }
+        override fun onClose(code: WebSocketFrame.CloseCode?, reason: String?, remote: Boolean) {
+            synchronized(clients) { clients.remove(this) }
+            Log.i("  browser disconnected: $code ${reason.orEmpty()} by ${if (remote) "browser" else "server"}")
+        }
         override fun onMessage(message: WebSocketFrame?) {
             if (synchronized(clients) { this !in clients }) return
             val text = message?.textPayload ?: return
@@ -141,7 +144,10 @@ class WsServer(
             }
         }
         override fun onPong(pong: WebSocketFrame?) {}
-        override fun onException(exception: IOException?) { synchronized(clients) { clients.remove(this) } }
+        override fun onException(exception: IOException?) {
+            synchronized(clients) { clients.remove(this) }
+            Log.i("  connection error: $exception")
+        }
     }
 
     private companion object { const val COOKIE = "appstream" }

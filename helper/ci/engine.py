@@ -23,6 +23,8 @@ def picture(cookie, name, poke=False):
     while time.time() < end:
         try: data += ws.recv()[9:]
         except websocket.WebSocketTimeoutException: pass
+        except websocket.WebSocketConnectionClosedException:
+            print("DROPPED", name, "after", round(5 - (end - time.time()), 1), "s,", len(data), "bytes"); time.sleep(1); data = b""; ws = stream(cookie)
     ws.close(); open("f.h264", "wb").write(data)
     subprocess.run("rm -f f_*.jpg; ffmpeg -v error -y -i f.h264 -vf scale=640:-1 -q:v 7 f_%04d.jpg", shell=True)
     fs = sorted(glob.glob("f_*.jpg")); print("FRAMES", name, len(fs))

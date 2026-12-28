@@ -130,8 +130,10 @@ if code:
     adb("shell", "input", "keyevent", "224"); adb("shell", "wm", "dismiss-keyguard"); time.sleep(3)
     adb("shell", "am", "start", "-n", f"{PKG}/.SpikeActivity"); time.sleep(4)
     # full desktop
-    phone(); tap("^Full desktop"); check(not vis("^App: "), "picker is hidden in desktop mode"); next_minute()
-    tap("^Start streaming$"); time.sleep(12); check(app_login("desk"), "login works for the desktop"); time.sleep(25)
+    adb("shell", "input", "keyevent", "26"); time.sleep(3)
+    if panel_() != "On": adb("shell", "input", "keyevent", "26"); time.sleep(3)
+    adb("shell", "am", "start", "-n", f"{PKG}/.SpikeActivity"); time.sleep(3); phone(); tap("^Full desktop"); check(not vis("^App: "), "picker is hidden in desktop mode"); next_minute()
+    tap("^Start streaming$"); time.sleep(12); adb("shell", "am", "start", "-n", f"{PKG}/.SpikeActivity"); time.sleep(3); check(bool(app_login("desk")), "login works for the desktop"); time.sleep(25)
     log = adb("logcat", "-d", "-s", "AppStreamSpike:*")
     check("CONNECT OK" in log, "app connects to its own phone without a typed port")
     log += adb("shell", "cat", "/data/local/tmp/appstream.log"); print("ENGINELOG", len(re.findall("watchdog", log)), "watchdog lines")

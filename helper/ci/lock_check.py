@@ -16,7 +16,11 @@ def start(mode="--mode=desktop --w=1280 --h=720 --dpi=160"):
     p = subprocess.Popen(["adb", "shell", f"APPSTREAM_SECRET={SECRET} CLASSPATH={apk} app_process / dev.silas.appstream.helper.Main {mode}"], stdout=open("e.log", "w"), stderr=subprocess.STDOUT); time.sleep(9); return p
 def stop(p):
     sh("pkill -f 'helper.[M]ain'"); time.sleep(2); p.kill(); print(sh(f"CLASSPATH={apk} app_process / dev.silas.appstream.helper.PanelOn")); time.sleep(2)
-unlock(); check(not locked(), "phone starts unlocked"); p = start()
+unlock()
+for _ in range(6):   # a cold emulator needs a while
+    if not locked(): break
+    time.sleep(10); unlock()
+check(not locked(), "phone starts unlocked"); p = start()
 check(panel() == "On", "screen stays on until someone logs in, so the code can be read")
 # --- login ---
 st, ck, t = http_("GET", "/"); check("6-digit code" in t and "<video" not in t, "without login only the login page is served")
@@ -88,6 +92,6 @@ if a == "On":   # shared power state (Android 17): the button toggles the screen
     check(locked(), "power shows the lock screen"); sh("input keyevent 26"); time.sleep(5)
     check(panel() == "Off" and locked(), "power again: dark and locked"); alive("after pressing power twice")
 sh("input keyevent 26"); time.sleep(5); unlock(); time.sleep(1); check(not locked() and panel() == "On", "phone can be unlocked and used"); alive("while the phone is in use")
-print("LINES", [l for l in open("e.log").read().splitlines() if "power" in l or "lock" in l or "Error" in l][-9:]); stop(p); check(panel() == "On", "screen is on after stopping")
+print("LINES", [l for l in open("e.log").read().splitlines() if "power" in l or "lock" in l or "Error" in l][-9:]); print("LINES2", [l for l in open("e.log").read().splitlines() if "disconn" in l or "connection" in l or "logged" in l][-14:]); stop(p); check(panel() == "On", "screen is on after stopping")
 print("ELOG", [l for l in open("e.log").read().splitlines() if "panel" in l or "FAIL" in l])
 print("RESULT", "FAILED" if fails else "OK"); sys.exit(bool(fails))
