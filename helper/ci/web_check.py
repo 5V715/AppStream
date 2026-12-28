@@ -17,12 +17,12 @@ for p in parts:
     head += b"\x00\x00\x00\x01" + p
     if p[0] & 31 in (1, 5): frames.append((p[0] & 31 == 5, head)); head = b""
 print("frames", len(frames), "csp", csp)
-conn = []; got = []; more = asyncio.Event(); loop = None
+opened = []; conn = []; got = []; more = asyncio.Event(); loop = None
 def req(conn, r):
     b = {"/": (html, "text/html; charset=utf-8"), "/login": (login.replace("%MESSAGE%", "Too many wrong codes. Try again in 30 seconds."), "text/html; charset=utf-8"), "/jmuxer.js": (js, "text/javascript"), "/session": ("ok", "text/plain")}.get(r.path)
     if b: return Response(200, "OK", Headers({"Content-Type": b[1], "Content-Security-Policy": csp, "Content-Length": str(len(b[0].encode()))}), b[0].encode())
 async def ws(c):
-    conn[:] = [c]
+    conn[:] = [c]; opened.append(c)
     async def push(fs):
         for i, (k, f) in fs: await c.send(bytes([1 if k else 2]) + struct.pack(">q", i * 33333) + f)
     todo = list(enumerate(frames)); await push(todo[:-1] or todo)          # then a still screen
@@ -76,6 +76,7 @@ first = next((i for i, x in enumerate(pk) if x[0][1] > .3), 0); last = max([i fo
 gaps = sum(1 for x in pk[first:last + 1] if x[0][1] < .3); loud = [x for x in pk[first:last + 1] if x[0][1] >= .3]; print("GAPS", gaps, "of", last + 1 - first); print("AUDIO", len(pk), len(loud), pk[len(pk)//2])
 check(len(loud) >= 35 and gaps == 0 and all(abs(x[0][0] - 1000) < 40 for x in loud), "tone plays at the right pitch without gaps"); check(all(x[1][1] < .01 for x in pk), "left and right stay separate")
 b.find_element("id", "sound").click(); time.sleep(.3); check(b.find_element("id", "sound").text == "Sound: off", "sound can be turned off")
+check(len(opened) == 1, f"the page opens exactly one connection ({len(opened)})")
 W, H = map(int, size.split("x"))
 for s in ((1100, 700), (500, 900), (1600, 500)):
     b.set_window_size(*s); time.sleep(1)

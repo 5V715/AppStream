@@ -100,7 +100,7 @@ function initMuxer(){
     maxDelay: 200,
     clearBuffer: true,
     fps: 60,
-    onReady: function(again){ if (!again) connect(); },
+    onReady: function(){ if (!ws) connect(); },     // called again whenever the source reopens
     onError: function(e){ elState.textContent = 'player error: ' + (e.error || e); },
     onMissingVideoFrames: function(){ /* ignore */ }
   });
@@ -183,11 +183,17 @@ function connect(){
   ws = new WebSocket('ws://' + location.host + '/stream');
   ws.binaryType = 'arraybuffer';
   ws.onopen = function(){ elState.textContent = 'connected'; };
-  ws.onclose = function(){
+  ws.onclose = function(e){
     elState.textContent = 'disconnected, retrying...';
-    fetch('/session', {cache: 'no-store'})
-      .then(function(r){ if (r.status === 401) location.reload(); else setTimeout(connect, 1000); })
-      .catch(function(){ setTimeout(connect, 1000); });
+    fetch('/session', {cache: 'no-store'}).then(function(r){
+      if (r.status === 401) location.reload();
+      else if (e.code === 1008) {          // another tab took over: don't fight over the stream
+        elState.textContent = 'open in another tab - click here to continue in this one';
+        elState.style.cursor = 'pointer';
+        elState.onclick = function(){ elState.onclick = null; elState.style.cursor = ''; connect(); };
+      }
+      else setTimeout(connect, 1000);
+    }).catch(function(){ setTimeout(connect, 1000); });
   };
   ws.onmessage = function(ev){
     if (new Uint8Array(ev.data, 0, 1)[0] === 3) { playSound(ev.data); return; }

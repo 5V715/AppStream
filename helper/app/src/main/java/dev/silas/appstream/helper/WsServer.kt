@@ -94,9 +94,10 @@ class WsServer(
         }
     }
 
-    private fun dropAll() {
-        val old = synchronized(clients) { clients.toList().also { clients.clear() } }
-        old.forEach { try { it.close(WebSocketFrame.CloseCode.PolicyViolation, "logged in elsewhere", false) } catch (_: IOException) {} }
+    /** One viewer at a time; 1008 tells the page not to reconnect by itself. */
+    private fun dropAll(except: FrameSocket? = null) {
+        val old = synchronized(clients) { clients.filter { it !== except }.also { clients.removeAll(it.toSet()) } }
+        old.forEach { try { it.close(WebSocketFrame.CloseCode.PolicyViolation, "opened elsewhere", false) } catch (_: IOException) {} }
     }
 
     // ---- stream ----
@@ -133,6 +134,7 @@ class WsServer(
                 ready = gop.isNotEmpty()
                 clients.add(this)
             }
+            dropAll(except = this)
             onClientConnect()
         }
         override fun onClose(code: WebSocketFrame.CloseCode?, reason: String?, remote: Boolean) {

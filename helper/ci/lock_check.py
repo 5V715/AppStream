@@ -37,6 +37,13 @@ check("<video" in http_("GET", "/", cookie=first)[2], "logged-in browser gets th
 check(refused(cookie=first, origin="http://evil.example"), "another website can't use the login")
 check(login(good)[0] == 401, "the same code doesn't work twice")
 check(picture(first, "still") > 0, "a still desktop shows a picture right after login"); time.sleep(3)
+w1 = stream(first, timeout=2); w2 = stream(first, timeout=2); time.sleep(1); kicked = None
+try:
+    for _ in range(200):
+        op, d = w1.recv_data()
+        if op == 8: kicked = struct.unpack(">H", d[:2])[0]; break
+except Exception as e: kicked = repr(e)
+check(kicked == 1008, f"a second tab takes over from the first ({kicked})"); w2.close(); w1.close(); time.sleep(1)
 # --- sound ---
 subprocess.run(["adb", "push", "tone.jar", "/data/local/tmp/tone.jar"])
 vol = lambda: (re.findall(r"volume is (\d+)", sh("cmd media_session volume --stream 3 --get")) or ["?"])[0]
