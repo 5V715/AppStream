@@ -5,6 +5,7 @@ import android.content.Context
 import android.os.Bundle
 import android.text.InputType
 import android.util.Log
+import android.view.View
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
@@ -16,15 +17,9 @@ import java.io.InputStreamReader
 
 /**
  * Path-B spike UI. Pairs with and connects to the phone's OWN adbd over wireless debugging, then
- * runs the engine (Main) as the shell uid — no PC. Pairing is one-time: once it succeeds the key
- * is stored, so later you only tap "Connect & Run".
- *
- * Wireless debugging (Developer options → Wireless debugging) must be ON.
- *  - "Pair device with pairing code" shows ip:PAIR_PORT + a 6-digit code  → Pair
- *  - the main Wireless debugging screen shows ip:CONNECT_PORT             → Connect & Run
- *
- * The whole screen scrolls, so it stays usable in split screen (needed to keep the pairing dialog
- * open while typing the code).
+ * runs the engine (Main) as the shell uid — no PC. Pairing is one-time; the connect port is found
+ * over mDNS, so the normal flow is just Pair once, then Connect & Run. Host/port live under an
+ * "Advanced" toggle as a fallback, keeping the default form short enough to fit on screen.
  */
 class SpikeActivity : Activity() {
     private lateinit var logView: TextView
@@ -49,27 +44,48 @@ class SpikeActivity : Activity() {
     override fun onCreate(st: Bundle?) {
         super.onCreate(st)
         val prefs = getSharedPreferences("spike", Context.MODE_PRIVATE)
-        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(24, 24, 24, 24) }
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(24, 16, 24, 16) }
 
-        fun field(hint: String, value: String, number: Boolean = false) = EditText(this).apply {
+        fun header(t: String) = TextView(this).apply {
+            text = t; textSize = 12f; setPadding(0, 16, 0, 4); alpha = 0.6f
+        }
+        fun field(hint: String, value: String = "", number: Boolean = false) = EditText(this).apply {
             this.hint = hint; setText(value)
             if (number) inputType = InputType.TYPE_CLASS_NUMBER
         }
-        val host = field("adb host (phone IP, or 127.0.0.1)", prefs.getString("host", "127.0.0.1")!!)
-        val pairPort = field("pairing port (from Pair-with-code dialog)", "", true)
-        val pairCode = field("6-digit pairing code", "", true)
-        val connectPort = field("connect port (optional — auto-detected)", prefs.getString("cport", "")!!, true)
+
+        val pairPort = field("pairing port (from Pair-with-code dialog)", number = true)
+        val pairCode = field("6-digit pairing code", number = true)
+        val pairBtn = Button(this).apply { text = "1 · Pair (one-time)" }
+
         val pkg = field("package to stream (app mode)", prefs.getString("pkg", "com.duolingo")!!)
         val desktop = CheckBox(this).apply {
             text = "Full desktop (instead of a single app)"
             isChecked = prefs.getBoolean("desktop", false)
         }
-
-        val pairBtn = Button(this).apply { text = "1 · Pair (one-time)" }
         val runBtn = Button(this).apply { text = "2 · Connect & Run engine" }
         val copyBtn = Button(this).apply { text = "Copy log" }
 
-        logView = TextView(this).apply { setTextIsSelectable(true); textSize = 12f; setPadding(0, 16, 0, 0) }
+        // Advanced (hidden by default) — only needed if mDNS auto-detect fails.
+        val advanced = CheckBox(this).apply { text = "Advanced: manual host / port" }
+        val host = field("adb host", prefs.getString("host", "127.0.0.1")!!).apply { visibility = View.GONE }
+        val connectPort = field("connect port", prefs.getString("cport", "")!!, number = true).apply { visibility = View.GONE }
+        advanced.setOnCheckedChangeListener { _, on ->
+            host.visibility = if (on) View.VISIBLE else View.GONE
+            connectPort.visibility = if (on) View.VISIBLE else View.GONE
+        }
+
+        logView = TextView(this).apply { setTextIsSelectable(true); textSize = 12f; setPadding(0, 12, 0, 0) }
+
+        listOf(
+            header("Pairing — only the first time"), pairPort, pairCode, pairBtn,
+            header("Stream"), pkg, desktop, runBtn, copyBtn,
+            advanced, host, connectPort, logView
+        ).forEach { col.addView(it) }
+
+        scroll = ScrollView(this).apply { addView(col) }
+        setContentView(scroll)
+        scroll.post { scroll.scrollTo(0, 0) }
 
         copyBtn.setOnClickListener {
             val cm = getSystemService(android.content.ClipboardManager::class.java)
@@ -77,13 +93,8 @@ class SpikeActivity : Activity() {
             android.widget.Toast.makeText(this, "log copied", android.widget.Toast.LENGTH_SHORT).show()
         }
 
-        listOf<android.view.View>(host, pairPort, pairCode, pairBtn, connectPort, pkg, desktop, runBtn, copyBtn, logView)
-            .forEach { col.addView(it) }
-        scroll = ScrollView(this).apply { addView(col) }
-        setContentView(scroll)
-
         pairBtn.setOnClickListener {
-            val h = host.text.toString().trim()
+            val h = host.text.toString().trim().ifEmpty { "127.0.0.1" }
             val p = pairPort.text.toString().trim().toIntOrNull()
             val c = pairCode.text.toString().trim()
             if (p == null || c.length != 6) { log("need a pairing port and a 6-digit code"); return@setOnClickListener }
@@ -98,7 +109,7 @@ class SpikeActivity : Activity() {
         }
 
         runBtn.setOnClickListener {
-            val h = host.text.toString().trim()
+            val h = host.text.toString().trim().ifEmpty { "127.0.0.1" }
             val p = connectPort.text.toString().trim().toIntOrNull()   // optional
             val target = pkg.text.toString().trim()
             val isDesktop = desktop.isChecked
@@ -123,16 +134,14 @@ class SpikeActivity : Activity() {
                 ok = mgr.connect(h, p)
                 log("connect -> $ok")
             }
-            if (!ok) { log("could not connect — enable Wireless debugging, or type the connect port and retry"); return }
+            if (!ok) { log("could not connect — enable Wireless debugging, or tick Advanced and type the connect port"); return }
             log("CONNECT OK")
 
             val apk = applicationInfo.sourceDir
-            // Desktop = landscape, desktop-shaped canvas (not phone portrait); app = phone portrait.
             val modeArgs =
                 if (isDesktop) "--mode=desktop --w=1280 --h=720 --dpi=160"
                 else "--mode=app --pkg=$target --w=1080 --h=1920 --dpi=320"
-            val cmd = "CLASSPATH=$apk app_process / dev.silas.appstream.helper.Main " +
-                "$modeArgs --port=8080"
+            val cmd = "CLASSPATH=$apk app_process / dev.silas.appstream.helper.Main $modeArgs --port=8080"
             log("running engine as shell:")
             log(cmd)
             val stream = mgr.openStream("shell:$cmd")
