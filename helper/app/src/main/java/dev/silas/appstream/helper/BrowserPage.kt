@@ -59,12 +59,16 @@ object BrowserPage {
   #stage{flex:1;min-height:0;display:grid;place-items:center;overflow:hidden}
   video{display:block;background:#000;touch-action:none;outline:none}
   b{color:#6cf}
+  #sound{font:inherit;color:#04121b;background:#6cf;border:0;border-radius:6px;padding:3px 10px;cursor:pointer}
+  #sound.on{color:#ddd;background:#333}
+  #sound:focus-visible{outline:2px solid #7dd3fc;outline-offset:1px}
 </style>
 <script src="/jmuxer.js"></script>
 </head>
 <body>
 <div id="bar">
   <span>AppStream</span>
+  <button id="sound" type="button">Turn sound on</button>
   <span>fed: <b id="fed">0</b></span>
   <span id="state">connecting...</span>
   <span id="kb" style="color:#888">keyboard: click the video, then type</span>
@@ -143,6 +147,38 @@ v.addEventListener('keydown', function(e){
   if (KEYMAP[k] !== undefined) { ws.send('k,' + KEYMAP[k]); e.preventDefault(); }
 });
 
+// Sound: raw PCM, scheduled packet by packet. Browsers allow it only after a click or key press.
+var elSound = document.getElementById('sound'), soundWanted = true, audio = null, playAt = 0;
+function soundLabel(){
+  var on = soundWanted && audio && audio.state === 'running';
+  elSound.className = on ? 'on' : ''; elSound.textContent = on ? 'Sound: on' : soundWanted ? 'Turn sound on' : 'Sound: off';
+}
+function wakeSound(){
+  if (!soundWanted) return;
+  if (!audio) { audio = new AudioContext({sampleRate: 48000, latencyHint: 'interactive'}); audio.onstatechange = soundLabel; }
+  if (audio.state !== 'running') audio.resume().then(soundLabel, function(){});
+  soundLabel();
+}
+elSound.addEventListener('click', function(){
+  soundWanted = !(soundWanted && audio && audio.state === 'running');
+  if (soundWanted) wakeSound(); else { audio.suspend(); playAt = 0; }
+  soundLabel(); v.focus();
+});
+v.addEventListener('pointerdown', wakeSound); v.addEventListener('keydown', wakeSound);
+wakeSound();
+function playSound(data){
+  if (!soundWanted || !audio || audio.state !== 'running') return;
+  var pcm = new Int16Array(data.slice(9)), n = pcm.length / 2, now = audio.currentTime;
+  if (playAt < now + 0.01) playAt = now + 0.08;       // start, or ran dry: rebuild a small cushion
+  if (playAt > now + 0.4) return;                     // too far behind: skip to catch up
+  var buf = audio.createBuffer(2, n, 48000), l = buf.getChannelData(0), r = buf.getChannelData(1);
+  for (var i = 0; i < n; i++) { l[i] = pcm[2 * i] / 32768; r[i] = pcm[2 * i + 1] / 32768; }
+  var src = audio.createBufferSource(); src.buffer = buf; src.connect(speaker()); src.start(playAt);
+  playAt += n / 48000;
+}
+var gain = null;
+function speaker(){ if (!gain) { gain = audio.createGain(); gain.connect(audio.destination); } return gain; }
+
 function connect(){
   ws = new WebSocket('ws://' + location.host + '/stream');
   ws.binaryType = 'arraybuffer';
@@ -154,6 +190,7 @@ function connect(){
       .catch(function(){ setTimeout(connect, 1000); });
   };
   ws.onmessage = function(ev){
+    if (new Uint8Array(ev.data, 0, 1)[0] === 3) { playSound(ev.data); return; }
     // header: [1 byte type][int64 pts]; payload = Annex-B H.264
     // jMuxer keeps the last unit of a message back until it sees the start of another one. An access
     // unit delimiter (which it ignores) at the end makes it use the frame right away.

@@ -21,7 +21,7 @@ def stream(cookie, timeout=2, origin="http://127.0.0.1:8080"):
 def picture(cookie, name, poke=False):
     data = b""; ws = stream(cookie); end = time.time() + 5
     while time.time() < end:
-        try: data += ws.recv()[9:]
+        try: m = ws.recv(); data += m[9:] if m[0] < 3 else b""
         except websocket.WebSocketTimeoutException: pass
         except websocket.WebSocketConnectionClosedException:
             print("DROPPED", name, "after", round(5 - (end - time.time()), 1), "s,", len(data), "bytes"); time.sleep(1); data = b""; ws = stream(cookie)
@@ -30,3 +30,13 @@ def picture(cookie, name, poke=False):
     fs = sorted(glob.glob("f_*.jpg")); print("FRAMES", name, len(fs))
     if fs: print(f"SHOT {name} " + base64.b64encode(open(fs[-1], "rb").read()).decode())
     return len(fs)
+def sound(ws, sec):
+    """PCM received within sec seconds: (seconds of audio, loudness, pitch in Hz)."""
+    pcm = b""; end = time.time() + sec
+    while time.time() < end:
+        try: m = ws.recv(); pcm += m[9:] if m[0] == 3 else b""
+        except websocket.WebSocketTimeoutException: pass
+    left = struct.unpack("<%dh" % (len(pcm) // 2), pcm)[::2]; mid = left[len(left)//4: len(left)*3//4]
+    if len(mid) < 1000: return len(left) / 48000, 0, 0
+    rms = (sum(x * x for x in mid) / len(mid)) ** .5; ups = sum(1 for a, b in zip(mid, mid[1:]) if a < 0 <= b)
+    return len(left) / 48000, rms, ups * 48000 / len(mid)

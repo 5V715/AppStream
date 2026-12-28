@@ -17,11 +17,12 @@ for p in parts:
     head += b"\x00\x00\x00\x01" + p
     if p[0] & 31 in (1, 5): frames.append((p[0] & 31 == 5, head)); head = b""
 print("frames", len(frames), "csp", csp)
-got = []; more = asyncio.Event(); loop = None
+conn = []; got = []; more = asyncio.Event(); loop = None
 def req(conn, r):
     b = {"/": (html, "text/html; charset=utf-8"), "/login": (login.replace("%MESSAGE%", "Too many wrong codes. Try again in 30 seconds."), "text/html; charset=utf-8"), "/jmuxer.js": (js, "text/javascript"), "/session": ("ok", "text/plain")}.get(r.path)
     if b: return Response(200, "OK", Headers({"Content-Type": b[1], "Content-Security-Policy": csp, "Content-Length": str(len(b[0].encode()))}), b[0].encode())
 async def ws(c):
+    conn[:] = [c]
     async def push(fs):
         for i, (k, f) in fs: await c.send(bytes([1 if k else 2]) + struct.pack(">q", i * 33333) + f)
     todo = list(enumerate(frames)); await push(todo[:-1] or todo)          # then a still screen
@@ -55,6 +56,19 @@ if nframes == 1: check(g < 70, f"the only frame is visible ({g:.0f})")
 else:
     check(g > 180, f"newest frame is visible on a still screen ({g:.0f})")
     loop.call_soon_threadsafe(more.set); time.sleep(.5); g = grey(); check(g < 70, f"a single later change appears within half a second ({g:.0f})")
+# --- sound: a 1 kHz tone, left ear only ---
+import math
+def tone(k): return b"\x03" + bytes(8) + b"".join(struct.pack("<hh", int(16000 * math.sin(2 * math.pi * 1000 * (k * 960 + i) / 48000)), 0) for i in range(960))
+b.find_element("id", "sound").click() if b.find_element("id", "sound").text != "Sound: on" else None
+time.sleep(.5); check(b.find_element("id", "sound").text == "Sound: on", "sound turns on with a click")
+b.execute_script("""window.peaks=[];var sp=audio.createChannelSplitter(2);speaker().connect(sp);window.an=[0,1].map(function(c){var a=audio.createAnalyser();a.fftSize=2048;sp.connect(a,c);return a});
+setInterval(function(){peaks.push(an.map(function(a){var f=new Float32Array(1024),t=new Float32Array(2048);a.getFloatFrequencyData(f);a.getFloatTimeDomainData(t);var m=0;for(var i=1;i<1024;i++)if(f[i]>f[m])m=i;var q=0;t.forEach(function(x){q+=x*x});return [m*48000/2048,Math.sqrt(q/2048)]}))},50)""")
+async def play():
+    for k in range(100): await conn[0].send(tone(k)); await asyncio.sleep(.0199)
+asyncio.run_coroutine_threadsafe(play(), loop).result(); pk = b.execute_script("return peaks")
+loud = [x for x in pk if x[0][1] > .2]; print("AUDIO", len(pk), len(loud), pk[len(pk)//2])
+check(len(loud) >= 25 and all(abs(x[0][0] - 1000) < 40 for x in loud), "tone plays at the right pitch without gaps"); check(all(x[1][1] < .01 for x in pk), "left and right stay separate")
+b.find_element("id", "sound").click(); time.sleep(.3); check(b.find_element("id", "sound").text == "Sound: off", "sound can be turned off")
 W, H = map(int, size.split("x"))
 for s in ((1100, 700), (500, 900), (1600, 500)):
     b.set_window_size(*s); time.sleep(1)

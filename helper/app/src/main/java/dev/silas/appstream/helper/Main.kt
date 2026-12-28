@@ -99,6 +99,20 @@ object Main {
         for (ip in Lan.hosts()) Log.i("    http://$ip:$port/")
         Log.i("(Ctrl-C to stop.)")
 
+        // Sound goes to the browser while someone watches, and back to the phone 10 s after they left.
+        if (a["audio"] != "0") Thread {
+            val audio = AudioStreamer(ctx) { ws.broadcastAudio(it) }
+            var alone = 0; var failures = 0
+            while (failures < 3) {
+                Thread.sleep(500)
+                alone = if (ws.viewers() > 0) 0 else alone + 1
+                try {
+                    if (alone == 0 && !audio.running) { audio.start(); Log.i("  sound: to the browser, phone silent") }
+                    else if (alone >= 20 && audio.running) { audio.stop(); Log.i("  sound: back on the phone") }
+                } catch (t: Throwable) { failures++; Log.e("  sound capture failed: $t"); Thread.sleep(2000) }
+            }
+        }.apply { name = "audio-control"; isDaemon = true }.start()
+
         // Watchdog: report encoder output every 2s. When the screen darkens, this shows
         // whether frames stopped (display powered off / dozed) or keep flowing (app left the
         // display, so we're encoding a blank screen). It also re-pins the app if it left.

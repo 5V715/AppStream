@@ -7,7 +7,8 @@ import java.nio.ByteBuffer
 /**
  * Serves the browser client and streams H.264 over a WebSocket on "/stream", both behind the login.
  *
- * Server -> client (binary): [1 byte type: 1=key,2=delta][int64 BE pts µs][Annex-B payload].
+ * Server -> client (binary): [1 byte type: 1=key,2=delta][int64 BE pts µs][Annex-B payload],
+ *                            or [3][int64 0][48 kHz stereo s16le PCM].
  * Client -> server (text):
  *   "<action>,<xNorm>,<yNorm>"  pointer: action 0=down 1=up 2=move, coords 0..1 of the display.
  *   "t,<chars>"                 type literal text (everything after the first comma).
@@ -113,6 +114,13 @@ class WsServer(
                 try { c.send(bytes) } catch (_: IOException) {}
             }
         }
+    }
+
+    fun viewers(): Int = synchronized(clients) { clients.size }
+
+    fun broadcastAudio(pcm: ByteArray) {
+        val bytes = ByteBuffer.allocate(9 + pcm.size).put(3).putLong(0).put(pcm).array()
+        synchronized(clients) { for (c in clients) try { c.send(bytes) } catch (_: IOException) {} }
     }
 
     inner class FrameSocket(private val h: IHTTPSession) : WebSocket(h) {
