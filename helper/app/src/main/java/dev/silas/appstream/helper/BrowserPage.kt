@@ -102,7 +102,16 @@ function initMuxer(){
   });
   // A frame that arrives while the previous one is being appended would wait for the next frame,
   // which on a still screen never comes.
-  setInterval(function(){ if (jmuxer.bufferControllers) jmuxer.releaseBuffer(); }, 40);
+  var lastTime = -1, jumpedTo = -1;
+  setInterval(function(){
+    if (jmuxer.bufferControllers) jmuxer.releaseBuffer();
+    if (!v.buffered.length || v.seeking) return;
+    var end = v.buffered.end(v.buffered.length - 1), t = v.currentTime;
+    if (v.paused) { var p = v.play(); if (p) p.catch(function(){}); }
+    // Browsers may stop a frame or two before the end when nothing follows: show the newest one.
+    if (t === lastTime && end - t > 0.006 && jumpedTo !== end) { jumpedTo = end; v.currentTime = end - 0.004; }
+    lastTime = t;
+  }, 40);
 }
 
 function send(action, ev){
