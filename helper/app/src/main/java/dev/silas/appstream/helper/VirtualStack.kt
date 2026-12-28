@@ -58,7 +58,7 @@ class VirtualStack(private val ctx: Context) {
                 ?: t.cause ?: t
             Log.e("  VirtualDevice path failed: ${cause.javaClass.name}: ${cause.message}")
             cause.stackTrace.take(8).forEach { Log.e("    at $it") }
-            createViaLegacy(surface, width, height, dpi)
+            createViaLegacy(surface, width, height, dpi, systemDecorations)
             usingVirtualDevice = false
             Log.i("  display via legacy trusted display (may sleep with the phone screen)")
         }

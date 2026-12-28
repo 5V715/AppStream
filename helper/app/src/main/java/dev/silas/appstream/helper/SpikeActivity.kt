@@ -110,9 +110,12 @@ class SpikeActivity : Activity() {
             log(if (ok) "CONNECT OK" else "CONNECT returned false")
 
             val apk = applicationInfo.sourceDir
-            val modeArgs = if (isDesktop) "--mode=desktop" else "--mode=app --pkg=$target"
+            // Desktop = landscape, desktop-shaped canvas (not phone portrait); app = phone portrait.
+            val modeArgs =
+                if (isDesktop) "--mode=desktop --w=1280 --h=720 --dpi=160"
+                else "--mode=app --pkg=$target --w=1080 --h=1920 --dpi=320"
             val cmd = "CLASSPATH=$apk app_process / dev.silas.appstream.helper.Main " +
-                "$modeArgs --w=1080 --h=1920 --dpi=320 --port=8080"
+                "$modeArgs --port=8080"
             log("running engine as shell:")
             log(cmd)
             val stream = mgr.openStream("shell:$cmd")
