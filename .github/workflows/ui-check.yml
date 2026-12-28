@@ -1,7 +1,7 @@
 name: UI check on emulator
 on:
   push:
-    paths: ['helper/**', '.github/workflows/ui-check.yml']
+    paths: ['helper/**', '!helper/ci/probe17.py', '.github/workflows/ui-check.yml']
   workflow_dispatch:
 jobs:
   ui:
