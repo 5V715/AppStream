@@ -8,7 +8,6 @@ on:
   push:
     paths:
       - 'helper/**'
-      - '!helper/ci/probe17.py'
       - '.github/workflows/helper.yml'
   workflow_dispatch:
 

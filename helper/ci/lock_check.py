@@ -1,3 +1,4 @@
+import faulthandler; faulthandler.dump_traceback_later(1200, exit=True)
 import sys, subprocess, time, base64, re, websocket
 from engine import *
 def adb(*a):
@@ -43,7 +44,9 @@ tone = subprocess.Popen(["adb", "shell", "CLASSPATH=/data/local/tmp/tone.jar app
 heard = sound(ws, 5); route = sh("dumpsys media.audio_policy"); print("SOUND", quiet, heard, [l.strip()[:140] for l in route.splitlines() if "SUBMIX" in l.upper()][:8])
 print("SOUNDLOG", [l for l in open("e.log").read().splitlines() if "sound" in l], tone.poll())
 check(heard[0] > 4 and heard[1] > 500 and abs(heard[2] - 1000) < 30, f"phone sound arrives in the browser: {heard[0]:.1f} s, {heard[2]:.0f} Hz"); check(quiet[0] < 1, "silence is not transmitted"); ws.close()
-print("TONE", tone.communicate()[0][-300:]); time.sleep(6); check("back on the phone" in open("e.log").read(), "sound returns to the phone after the viewer leaves")
+try: print("TONE", tone.communicate(timeout=25)[0][-300:])
+except subprocess.TimeoutExpired: tone.kill(); print("TONE did not finish")
+sh("pkill -f [T]one"); time.sleep(8); check("back on the phone" in open("e.log").read(), "sound returns to the phone after the viewer leaves")
 next_minute()
 second = login(codes())[1]; check(bool(second) and refused(cookie=first), "a new login with the next code ends the old one")
 check(panel() == "Off", "phone panel goes dark after login"); check(not locked(), "phone is not locked (desktop mode)")

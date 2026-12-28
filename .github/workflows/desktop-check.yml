@@ -1,5 +1,5 @@
 name: Desktop check
-on: { push: { paths: ['helper/**', '!helper/ci/probe17.py', '.github/workflows/desktop-check.yml'] }, workflow_dispatch: {} }
+on: { push: { paths: ['helper/**', '.github/workflows/desktop-check.yml'] }, workflow_dispatch: {} }
 jobs:
   probe:
     runs-on: ubuntu-latest

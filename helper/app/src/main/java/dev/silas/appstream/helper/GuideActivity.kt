@@ -210,13 +210,16 @@ class GuideActivity : Activity() {
 
     private fun openWirelessDebugging() {
         message = ""
-        // What a long press on the "Wireless debugging" quick tile opens: straight to that page.
-        val direct = Intent("android.service.quicksettings.action.QS_TILE_PREFERENCES").setPackage("com.android.settings")
-            .putExtra(Intent.EXTRA_COMPONENT_NAME, ComponentName("com.android.settings", "com.android.settings.development.qstile.DevelopmentTiles\$WirelessDebugging"))
+        // What a long press on the "Wireless debugging" quick tile opens: straight to that page. The
+        // tile was renamed in Android 17.
+        val tile = listOf("AdbWirelessDebuggingDevelopmentTile", "DevelopmentTiles\$WirelessDebugging")
+            .map { ComponentName("com.android.settings", "com.android.settings.development.qstile.$it") }
+            .firstOrNull { try { packageManager.getServiceInfo(it, PackageManager.MATCH_DISABLED_COMPONENTS); true } catch (_: PackageManager.NameNotFoundException) { false } }
         val key = "toggle_adb_wireless"   // otherwise: Developer options, scrolled to the entry
         val list = Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS).putExtra(":settings:fragment_args_key", key)
             .putExtra(":settings:show_fragment_args", Bundle().apply { putString(":settings:fragment_args_key", key) })
-        if (!tryOpen(direct) && !tryOpen(list)) say("I couldn't open the settings. Open Developer options yourself.")
+        val direct = tile?.let { Intent("android.service.quicksettings.action.QS_TILE_PREFERENCES").setPackage("com.android.settings").putExtra(Intent.EXTRA_COMPONENT_NAME, it) }
+        if ((direct == null || !tryOpen(direct)) && !tryOpen(list)) say("I couldn't open the settings. Open Developer options yourself.")
     }
 
     private fun tryOpen(i: Intent): Boolean = try {
@@ -243,7 +246,9 @@ class GuideActivity : Activity() {
 
     // ---- views ----
 
-    private fun text(t: String, size: Float) = TextView(this).apply { text = t; textSize = size }
+    private val strong by lazy { obtainStyledAttributes(intArrayOf(android.R.attr.textColorPrimary)).run { getColorStateList(0).also { recycle() } } }
+
+    private fun text(t: String, size: Float) = TextView(this).apply { text = t; textSize = size; setTextColor(strong) }
     private fun title(t: String) { box.addView(text(t, 20f).apply { typeface = Typeface.DEFAULT_BOLD; setPadding(0, 0, 0, dp(4)) }) }
     private fun heading(t: String) { box.addView(text(t, 15f).apply { typeface = Typeface.DEFAULT_BOLD; setPadding(0, dp(12), 0, 0) }) }
     private fun body(t: String) { box.addView(text(t, 14f).apply { setPadding(0, dp(2), 0, dp(4)) }) }

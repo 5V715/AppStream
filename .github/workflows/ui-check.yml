@@ -1,7 +1,7 @@
 name: UI check on emulator
 on:
   push:
-    paths: ['helper/**', '!helper/ci/probe17.py', '.github/workflows/ui-check.yml']
+    paths: ['helper/**', '.github/workflows/ui-check.yml']
   workflow_dispatch:
 jobs:
   ui:
@@ -31,4 +31,4 @@ jobs:
           disable-animations: true
           script: |
             adb install -r helper/app/build/outputs/apk/debug/app-debug.apk
-            HOW=${{ matrix.how }} python3 helper/ci/ui_check.py
+            HOW=${{ matrix.how }} python3 -u helper/ci/ui_check.py
