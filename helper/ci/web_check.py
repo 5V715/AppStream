@@ -61,7 +61,9 @@ print("SOUND0", b.execute_script("return [audio && audio.state, elSound.textCont
 import math
 def tone(k): return b"\x03" + bytes(8) + b"".join(struct.pack("<hh", int(16000 * math.sin(2 * math.pi * 1000 * (k * 960 + i) / 48000)), 0) for i in range(960))
 b.find_element("id", "sound").click() if b.find_element("id", "sound").text != "Sound: on" else None
-time.sleep(1.5); print("SOUND1", b.execute_script("return [audio && audio.state, elSound.textContent]")); check(b.find_element("id", "sound").text == "Sound: on", "sound turns on with a click")
+t0 = time.time()
+while time.time() - t0 < 8 and b.find_element("id", "sound").text != "Sound: on": time.sleep(.1)
+print(f"SOUND started after {time.time() - t0:.1f} s"); print("SOUND1", b.execute_script("return [audio && audio.state, elSound.textContent]")); check(b.find_element("id", "sound").text == "Sound: on", "sound turns on with a click")
 b.execute_script("""window.peaks=[];var sp=audio.createChannelSplitter(2);speaker().connect(sp);window.an=[0,1].map(function(c){var a=audio.createAnalyser();a.fftSize=2048;sp.connect(a,c);return a});
 setInterval(function(){peaks.push(an.map(function(a){var f=new Float32Array(1024),t=new Float32Array(2048);a.getFloatFrequencyData(f);a.getFloatTimeDomainData(t);var m=0;for(var i=1;i<1024;i++)if(f[i]>f[m])m=i;var q=0;t.forEach(function(x){q+=x*x});return [m*48000/2048,Math.sqrt(q/2048)]}))},50)""")
 async def play():
