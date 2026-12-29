@@ -12,6 +12,7 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -48,6 +49,8 @@ class GuideActivity : Activity() {
     private var busy = false
     private var message = ""
     private var manualPort = false
+    private var developerConfirmed = false
+    private var wifiConfirmed = false
     private var codeView: TextView? = null
     private var messageView: TextView? = null
     private val poll = object : Runnable { override fun run() { update(); ui.postDelayed(this, 700) } }
@@ -88,9 +91,10 @@ class GuideActivity : Activity() {
     private fun update() {
         val now = when {
             step == Step.DONE -> Step.DONE
-            Settings.Global.getInt(contentResolver, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 0) == 0 -> Step.DEVELOPER
-            !onWifi() -> Step.WIFI
-            found != null || busy || manualPort -> Step.CODE
+            found != null || busy || manualPort -> Step.CODE      // a pairing dialog is open: the rest must be fine
+            // Android 17 tells every app this is off, so 0 only means "unknown" there: the person can confirm it.
+            !developerConfirmed && Settings.Global.getInt(contentResolver, Settings.Global.DEVELOPMENT_SETTINGS_ENABLED, 0) == 0 -> Step.DEVELOPER
+            !wifiConfirmed && !onWifi() -> Step.WIFI
             else -> Step.OPEN
         }
         if (now != step) {
@@ -116,7 +120,9 @@ class GuideActivity : Activity() {
         when (s) {
             Step.DEVELOPER -> {
                 title("Turn on Developer options")
-                body("Open “About phone” and tap ${name("build_number", "Build number")} seven times. Android may ask for your PIN. Then come back here.")
+                if (Build.VERSION.SDK_INT >= 37) body("Android doesn't let apps check this any more, so please tell me.")
+                button("They're already on, continue") { developerConfirmed = true; update() }
+                body("If they're off: open “About phone” and tap ${name("build_number", "Build number")} seven times. Android may ask for your PIN. Then come back here and continue.")
                 picture("About phone", listOf(Row(name("build_number", "Build number"), "tap 7 times", badge = "1")))
                 button("Open About phone") { open(Intent(Settings.ACTION_DEVICE_INFO_SETTINGS)) }
             }
@@ -124,6 +130,7 @@ class GuideActivity : Activity() {
                 title("Connect to Wi-Fi")
                 body("Wireless debugging only works on Wi-Fi. Your phone and the computer with the browser need to be on the same network.")
                 button("Open Wi-Fi settings") { open(Intent(Settings.ACTION_WIFI_SETTINGS)) }
+                link("I'm on Wi-Fi, continue") { wifiConfirmed = true; update() }
             }
             Step.OPEN -> {
                 title("Show the pairing code")
@@ -141,6 +148,7 @@ class GuideActivity : Activity() {
                     button("Use a notification instead") { startNotification() }
                 }
                 link("Type the port myself") { manualPort = true; update() }
+                if (developerConfirmed) link("Developer options are off after all") { developerConfirmed = false; message = ""; update() }
             }
             Step.CODE -> code()
             Step.DONE -> {

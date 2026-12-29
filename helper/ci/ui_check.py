@@ -60,6 +60,13 @@ def tap(pattern, tries=6):
 HOW = os.environ.get("HOW", "guide"); vis = lambda p: any(re.search(p, t, re.I) for t, _, _ in allnodes())
 adb("shell", "settings", "put", "global", "development_settings_enabled", "0")
 tap("^Open the setup guide$"); shot("g1"); check(vis("^Turn on Developer options$"), "guide starts with Developer options when they are off")
+# Android 17 reports "off" to every app even when they are on (this emulator image doesn't yet): 0 must not be a dead end.
+tap("^They're already on, continue$"); check(vis("^Show the pairing code$"), "guide can be continued by hand when Android hides the setting"); time.sleep(3)
+check(vis("^Show the pairing code$"), "and stays there"); shot("g1b")
+for _ in range(3):
+    if vis("^Developer options are off after all$"): break
+    adb("shell", "input", "swipe", "540", "1900", "540", "700", "400"); time.sleep(2)
+tap("^Developer options are off after all$"); check(vis("^Turn on Developer options$"), "and can go back")
 adb("shell", "settings", "put", "global", "development_settings_enabled", "1"); time.sleep(3)
 check(vis("^Show the pairing code$"), "guide moves on by itself once they are on"); shot("g2")
 if HOW == "notification": tap("^Use a notification instead$")
